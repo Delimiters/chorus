@@ -53,7 +53,14 @@ jest.mock('@/data/hooks/useChores', () => ({
   }),
   useOneOffCompletions: () => ({ data: mockCompletions }),
   useToggleSomeday: () => ({ mutate: jest.fn() }),
+  // The desktop table's bulk archive. Mocked here because this file mocks the
+  // whole module, so a hook added to it is invisible until it is listed —
+  // which is how eleven tests in this file went red on an unrelated change.
+  useArchiveChore: () => ({ mutate: mockArchive, isPending: false }),
 }));
+
+/** Spied on by the desktop-table tests below; harmless to the phone ones. */
+const mockArchive = jest.fn();
 
 jest.mock('@/data/hooks/useHousehold', () => ({
   useHousehold: () => ({ data: { timeZone: 'UTC', weekStartsOn: 0 } }),

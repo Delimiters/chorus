@@ -17,6 +17,10 @@ import { useWidgetSync } from '@/data/hooks/useWidget';
 import { usePushRegistration } from '@/data/hooks/usePushRegistration';
 import { useReminderPolicy, useReminderStore } from '@/stores/reminderStore';
 import { LoadingState } from '@/design/components';
+import { useIsDesktop } from '@/design/breakpoints';
+import { CONTENT_MAX, Sidebar } from '@/features/shell/Sidebar';
+import { View } from 'react-native';
+import { useNoteBadge } from '@/features/notes/useUnseenNotes';
 import { useColors } from '@/design/theme';
 import { useActiveHouseholdId, useAuthStatus } from '@/stores/sessionStore';
 import { useViewStore } from '@/stores/viewStore';
@@ -57,6 +61,14 @@ export default function AppLayout() {
     void hydrateNotesSeen();
   }, [hydrateNotesSeen]);
 
+  const desktop = useIsDesktop();
+  /*
+   * Held here so the rail can show it without `features/shell` importing
+   * `features/notes` — features must not depend on each other, and the lint
+   * rule says so.
+   */
+  const badge = useNoteBadge();
+
   const reminderPolicy = useReminderPolicy();
   useRealtimeHousehold();
   useReminderSync({ policy: reminderPolicy });
@@ -83,9 +95,49 @@ export default function AppLayout() {
   // Selected on the next tick after the list resolves.
   if (householdId === null) return <LoadingState />;
 
-  return (
+  const stack = (
     <Stack
-      screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.paper } }}
+      screenOptions={{
+        headerShown: false,
+        contentStyle: desktop
+          ? /*
+             * A reading column rather than the whole window.
+             *
+             * At 1440 the rows ran the full width, which put a chore's title
+             * at the far left and its category and age at the far right with a
+             * hand's breadth of nothing between — the eye has to travel the
+             * whole way to pair them up. `marginHorizontal: 'auto'` centres
+             * it; react-native-web supports auto margins where React Native
+             * proper does not, which is the sort of thing that must never
+             * reach the phones and cannot, because `desktop` is false there.
+             */
+            {
+              backgroundColor: colors.paper,
+              width: '100%',
+              maxWidth: CONTENT_MAX,
+              marginHorizontal: 'auto',
+            }
+          : { backgroundColor: colors.paper },
+      }}
     />
+  );
+
+  if (!desktop) return stack;
+
+  /*
+   * The rail lives here, above the Stack, rather than inside the tab group.
+   *
+   * It began as the tab bar itself, via `tabBarPosition: 'left'` — tidy,
+   * because it changed nothing about routing. It was also wrong: Chores, the
+   * chart, Categories, Stats and Settings are pushed routes *outside* the tab
+   * group, so opening one covered the tab navigator and took the rail with
+   * it. Clicking "All chores" made the navigation vanish, which on a desktop
+   * app defeats the point of having a rail at all.
+   */
+  return (
+    <View style={{ flex: 1, flexDirection: 'row', backgroundColor: colors.paper }}>
+      <Sidebar noteBadge={badge} />
+      <View style={{ flex: 1 }}>{stack}</View>
+    </View>
   );
 }

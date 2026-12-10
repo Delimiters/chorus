@@ -14,8 +14,15 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { describeSchedule } from '@/core/recurrence/describe';
 import { type Chore } from '@/data/api/chores';
+import { useIsDesktop } from '@/design/breakpoints';
+import { buildRows, ChoresTable } from './ChoresTable';
 import type { CivilDate } from '@/core/civil/types';
-import { useChoreList, useOneOffCompletions, useToggleSomeday } from '@/data/hooks/useChores';
+import {
+  useArchiveChore,
+  useChoreList,
+  useOneOffCompletions,
+  useToggleSomeday,
+} from '@/data/hooks/useChores';
 import { useHousehold, useMembers } from '@/data/hooks/useHousehold';
 import { useUserId } from '@/stores/sessionStore';
 import { ADD_BUTTON_CLEARANCE, AddChoreButton } from '@/design/AddButton';
@@ -49,6 +56,20 @@ export function ChoresScreen() {
     safeDayStart(household.data?.dayStartsAtHour),
   );
   const categories = useCategoryList();
+  const desktop = useIsDesktop();
+  const archiveChore = useArchiveChore();
+
+  /** Foreign keys resolved to names once, for the desktop table. */
+  const desktopRows = useMemo(
+    () =>
+      buildRows(
+        query.data?.chores ?? [],
+        (id) => (id === null ? null : (categories.find((c) => c.id === id)?.name ?? null)),
+        (id) => members.data?.find((m) => m.userId === id)?.displayName ?? null,
+        (id) => members.data?.find((m) => m.userId === id)?.accent ?? null,
+      ),
+    [query.data, categories, members.data],
+  );
 
   /** When each one-off chore was ticked off, if it was. */
   const doneByChore = useMemo(() => {
@@ -251,6 +272,50 @@ export function ChoresScreen() {
       </View>
     );
   };
+
+  /*
+   * On a laptop this screen becomes a table.
+   *
+   * Not a widened version of the list below — a different answer to a
+   * different question. The list is for reading a library of ten; the table is
+   * for *managing* one of forty-five, which needs search, sortable columns and
+   * acting on several at once. `useIsDesktop()` is `Platform.OS === 'web'`
+   * and a width, so iOS cannot reach any of it and the phone screen below is
+   * untouched.
+   */
+  if (desktop) {
+    return (
+      <SafeAreaView style={{ flex: 1, backgroundColor: colors.paper }} edges={['top']}>
+        <View style={{ flex: 1, padding: space.lg, gap: space.md }}>
+          <Stack gap={2} style={{ paddingHorizontal: space.sm }}>
+            <Txt variant="display" accessibilityRole="header">
+              Chores
+            </Txt>
+            <Txt variant="mono" tone="faint">
+              {active.length} ACTIVE · {someday.length} SOMEDAY · {archived.length} ARCHIVED
+            </Txt>
+          </Stack>
+          <ChoresTable
+            rows={desktopRows}
+            busy={archiveChore.isPending}
+            onArchive={(ids, archived) => {
+              /*
+               * One mutation per chore rather than a bulk endpoint. The
+               * single-chore archive is the path the phones have used since
+               * Phase 3 — it invalidates the right queries, respects RLS, and
+               * is covered by tests. A new bulk RPC would be a second way to
+               * do the same write, and the two would drift.
+               *
+               * Six round trips for six chores is cheap next to that, and
+               * still one action for the person.
+               */
+              for (const choreId of ids) archiveChore.mutate({ choreId, archived });
+            }}
+          />
+        </View>
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.paper }} edges={['top']}>
