@@ -56,10 +56,22 @@ jest.mock('@/data/hooks/useChores', () => ({
   // The desktop table's bulk archive. Mocked here because this file mocks the
   // whole module, so a hook added to it is invisible until it is listed —
   // which is how eleven tests in this file went red on an unrelated change.
-  useArchiveChore: () => ({ mutate: mockArchive, isPending: false }),
+  useArchiveChores: () => ({ mutate: mockArchive, isPending: false, data: undefined }),
 }));
 
-/** Spied on by the desktop-table tests below; harmless to the phone ones. */
+/**
+ * The desktop table's bulk archive.
+ *
+ * Listed because this file mocks the whole module, so a hook added to it is
+ * invisible until it appears here — which is how eleven tests in this file
+ * went red on an unrelated change, twice.
+ *
+ * Not asserted anywhere in this file: nothing here renders `ChoresScreen` with
+ * `desktop` true, because `useIsDesktop()` is false under the native preset.
+ * The desktop branch is covered by `ChoresTable.test.tsx`, which renders the
+ * table directly. An earlier comment here claimed "spied on by the desktop
+ * tests below" and there were none.
+ */
 const mockArchive = jest.fn();
 
 jest.mock('@/data/hooks/useHousehold', () => ({

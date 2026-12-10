@@ -73,6 +73,7 @@ function NavRow({
   return (
     <Pressable
       accessibilityRole="link"
+      accessibilityLabel={label}
       accessibilityState={{ selected: active }}
       onPress={onPress}
       style={({ hovered }: { hovered?: boolean }) => [
@@ -138,18 +139,29 @@ export function Sidebar({ noteBadge }: { noteBadge: string | null }) {
   /*
    * Active state comes from the path, not from navigator state.
    *
-   * The first version of this rail *was* the tab bar, via `tabBarPosition:
-   * 'left'`, which was a tidy way to change nothing about routing. It was also
-   * wrong: Chores, the chart, Categories, Stats and Settings are pushed routes
-   * outside the tab group, so opening one from the rail covered the tab
-   * navigator and took the rail with it. Clicking "All chores" made the
-   * navigation disappear — on a desktop app, where the whole point of a rail
-   * is that it stays put.
+   * This rail began as the tab bar itself, via `tabBarPosition: 'left'` —
+   * tidy, because it changed nothing about routing. It was also wrong:
+   * Chores, the chart, Categories, Stats and Settings are pushed routes
+   * *outside* the tab group, so opening one covered the tab navigator and
+   * took the rail with it. Clicking "All chores" made the navigation vanish.
    *
-   * So it is rendered above the Stack instead, and reads the path.
+   * The detail routes are listed explicitly rather than matched by prefix.
+   * `startsWith` looks like it would handle them and does not: the list route
+   * is plural and the detail route is singular, so `/chore/abc` does not begin
+   * with `/chores` — and for one review round the whole rail simply went dark
+   * the moment you opened a chore, on the screen this feature exists for.
    */
-  const isActive = (href: string): boolean =>
-    href === '/' ? pathname === '/' || pathname === '/index' : pathname.startsWith(href);
+  const OWNS: Record<string, readonly string[]> = {
+    '/notes': ['/note/'],
+    '/chores': ['/chore/'],
+    '/categories': ['/category/'],
+  };
+
+  const isActive = (href: string): boolean => {
+    if (href === '/') return pathname === '/' || pathname === '/index';
+    if (pathname === href) return true;
+    return (OWNS[href] ?? []).some((prefix) => pathname.startsWith(prefix));
+  };
 
   return (
     <View
@@ -208,7 +220,13 @@ export function Sidebar({ noteBadge }: { noteBadge: string | null }) {
             key={href}
             label={label}
             active={isActive(href)}
-            onPress={() => router.push(href)}
+            /*
+             * `navigate`, not `push`. Pushing stacked a new screen each time,
+             * so clicking Settings three times meant three presses of the
+             * browser's Back button to leave it — a rail is a destination
+             * switcher, not a trail.
+             */
+            onPress={() => router.navigate(href)}
           />
         ))}
       </ScrollView>

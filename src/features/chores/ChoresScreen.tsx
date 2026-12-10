@@ -18,7 +18,7 @@ import { useIsDesktop } from '@/design/breakpoints';
 import { buildRows, ChoresTable } from './ChoresTable';
 import type { CivilDate } from '@/core/civil/types';
 import {
-  useArchiveChore,
+  useArchiveChores,
   useChoreList,
   useOneOffCompletions,
   useToggleSomeday,
@@ -57,7 +57,7 @@ export function ChoresScreen() {
   );
   const categories = useCategoryList();
   const desktop = useIsDesktop();
-  const archiveChore = useArchiveChore();
+  const archiveMany = useArchiveChores();
 
   /** Foreign keys resolved to names once, for the desktop table. */
   const desktopRows = useMemo(
@@ -297,19 +297,25 @@ export function ChoresScreen() {
           </Stack>
           <ChoresTable
             rows={desktopRows}
-            busy={archiveChore.isPending}
-            onArchive={(ids, archived) => {
+            busy={archiveMany.isPending}
+            showArchived={showArchived}
+            onShowArchived={setShowArchived}
+            failed={archiveMany.data?.failed ?? []}
+            onArchive={(chores, archived) => {
               /*
-               * One mutation per chore rather than a bulk endpoint. The
-               * single-chore archive is the path the phones have used since
-               * Phase 3 — it invalidates the right queries, respects RLS, and
-               * is covered by tests. A new bulk RPC would be a second way to
-               * do the same write, and the two would drift.
+               * One mutation for the batch, not one per chore.
                *
-               * Six round trips for six chores is cheap next to that, and
-               * still one action for the person.
+               * It still calls the same `archiveChore` the single-chore path
+               * uses — one write path, no second endpoint to drift — but a few
+               * at a time, invalidating once, and reporting what failed. A
+               * loop of `mutate()` put 286 writes through a single observer,
+               * so every failure but the last was detached and surfaced
+               * nowhere.
                */
-              for (const choreId of ids) archiveChore.mutate({ choreId, archived });
+              archiveMany.mutate({
+                chores: chores.map((r) => ({ id: r.chore.id, title: r.title })),
+                archived,
+              });
             }}
           />
         </View>

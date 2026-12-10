@@ -190,3 +190,75 @@ export function useArchiveChore() {
     onSuccess: invalidate,
   });
 }
+
+/** How many chores are written at once. See `useArchiveChores`. */
+export const ARCHIVE_CONCURRENCY = 4;
+
+export interface BulkArchiveResult {
+  readonly attempted: number;
+  /** Titles that did not get written, for telling the person what is left. */
+  readonly failed: readonly string[];
+}
+
+/**
+ * Archiving many chores as one action.
+ *
+ * Not a loop of `useArchiveChore().mutate()`, which is what the desktop table
+ * did for one review round and which fails in two ways that are invisible from
+ * the outside:
+ *
+ * 1. **Errors vanish.** `useMutation` tracks one observer, and each `mutate()`
+ *    detaches the previous call from it — so firing 286 of them leaves the
+ *    hook reporting the status of the *last* one. The other 285 can fail with
+ *    nothing surfacing anywhere: there is no `MutationCache.onError` here, and
+ *    `mutations.retry` is 0, so a PostgREST timeout is a hard, silent loss.
+ * 2. **One invalidation each.** `useInvalidateHousehold` invalidates the root
+ *    household key, under which every other key nests — members, categories,
+ *    plan, notes, the lot. 286 of those is a refetch storm for every screen,
+ *    which on a laptop looks like the list flickering and the counter jumping
+ *    for several seconds.
+ *
+ * So: the same `archiveChore` call as the single-chore path — one write path,
+ * no second endpoint to drift — run a few at a time, invalidating **once** at
+ * the end, and returning what failed so the caller can say so.
+ */
+export function useArchiveChores() {
+  const invalidate = useInvalidateHousehold();
+
+  return useMutation({
+    mutationFn: async ({
+      chores,
+      archived,
+    }: {
+      chores: readonly { readonly id: string; readonly title: string }[];
+      archived: boolean;
+    }): Promise<BulkArchiveResult> => {
+      const failed: string[] = [];
+
+      /*
+       * A few at a time rather than all at once or strictly one by one.
+       * 286 concurrent PATCHes is a thundering herd at the connection pool;
+       * 286 sequential round trips is most of a minute of staring. Four keeps
+       * the pool happy and finishes 286 in a handful of seconds.
+       */
+      for (let i = 0; i < chores.length; i += ARCHIVE_CONCURRENCY) {
+        const batch = chores.slice(i, i + ARCHIVE_CONCURRENCY);
+        const settled = await Promise.allSettled(
+          batch.map((chore) => archiveChore(chore.id, archived)),
+        );
+        settled.forEach((result, index) => {
+          // `allSettled`, not `all`: one failure must not abandon the rest.
+          // Partly-applied is the honest outcome, and it is reported.
+          if (result.status === 'rejected') {
+            const chore = batch[index];
+            if (chore !== undefined) failed.push(chore.title);
+          }
+        });
+      }
+
+      return { attempted: chores.length, failed };
+    },
+    // Once, whatever happened — the successful writes still need to show up.
+    onSettled: invalidate,
+  });
+}

@@ -12,19 +12,38 @@
 import { Platform, useWindowDimensions } from 'react-native';
 
 /**
- * 900 rather than a round 1024 or a tablet's 768.
+ * The rail, plus a column wide enough to read.
  *
- * Below this a side rail plus a readable column does not fit without squeezing
- * one of them: 240 for the rail leaves 660, and the content wants about 720 to
- * show a chore's title, its category and its age on one line without the
- * middle collapsing. 900 is where both fit at once.
+ * The first version of this said "900 is where both fit at once" and then did
+ * the arithmetic wrong in its own paragraph: 240 for the rail plus the ~720
+ * the content wants is **960**, not 900. At 900 the column was 660 — below the
+ * minimum the same comment had just stated. The test that was supposed to pin
+ * this asserted `>= 240 + 620`, with the 620 chosen so that 900 would pass.
  *
- * It is deliberately *not* a device size. A laptop window dragged narrow
- * should become the phone layout, because at that width the phone layout is
- * the better one — the question is how much room there is, not what hardware
- * is underneath.
+ * Both are corrected: the number is derived from its parts rather than
+ * asserted, and the test checks the derivation.
  */
-export const DESKTOP_MIN = 900;
+export const RAIL_WIDTH = 240;
+
+/**
+ * What the content column needs.
+ *
+ * Four columns — chore, category, who, schedule — at the flex weights the
+ * table uses. Below this the schedule text ("Once on September 23, 2026")
+ * starts truncating, which is the column most likely to be the thing you were
+ * checking.
+ */
+export const CONTENT_MIN = 720;
+
+/**
+ * Where the layout stops being a phone.
+ *
+ * Deliberately *not* a device size. A laptop window dragged narrow should
+ * become the phone layout, because at that width the phone layout is the
+ * better one — the question is how much room there is, not what hardware is
+ * underneath.
+ */
+export const DESKTOP_MIN = RAIL_WIDTH + CONTENT_MIN;
 
 /**
  * True when there is room for the desktop shell, and we are somewhere it makes
@@ -38,5 +57,18 @@ export const DESKTOP_MIN = 900;
  */
 export function useIsDesktop(): boolean {
   const { width } = useWindowDimensions();
-  return Platform.OS === 'web' && width >= DESKTOP_MIN;
+  return isDesktop(Platform.OS, width);
+}
+
+/**
+ * The rule itself, separated from the hook so it can be tested.
+ *
+ * It was inline in `useIsDesktop` for one review round, which made the single
+ * guard the whole "this cannot reach the phones" argument rests on untestable
+ * — and untested. Deleting `platform === 'web'` from it left the entire suite
+ * green, which is precisely the shape of thing this project writes
+ * postmortems about.
+ */
+export function isDesktop(platform: string, width: number): boolean {
+  return platform === 'web' && width >= DESKTOP_MIN;
 }

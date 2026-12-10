@@ -28,7 +28,7 @@ import { matchesSearch } from '@/core/chore/search';
 import { sortChores, type ChoreSort } from '@/core/chore/sortChores';
 import { describeSchedule } from '@/core/recurrence/describe';
 import { useTheme } from '@/design/theme';
-import { radius, space, type } from '@/design/tokens';
+import { MIN_TARGET, radius, space, type } from '@/design/tokens';
 
 /** A chore with its foreign keys already resolved to names, ready to show. */
 export interface ChoreRowModel {
@@ -64,6 +64,23 @@ export function buildRows(
   });
 }
 
+/**
+ * A real target around an 18pt box.
+ *
+ * "Web" is not the same as "a mouse": an iPad in Safari reports
+ * `Platform.OS === 'web'` at 1024pt landscape, so it lands squarely in the
+ * desktop layout while still being a touch device. An 18pt checkbox is the
+ * failure this project has a standing rule about, and `MIN_TARGET` is that
+ * rule. The box stays 18 — it is the hit area that grows.
+ */
+const TARGET = {
+  width: MIN_TARGET,
+  height: MIN_TARGET,
+  alignItems: 'center',
+  justifyContent: 'center',
+  marginVertical: -(MIN_TARGET - 22) / 2,
+} as const;
+
 const COLUMNS: readonly { key: ChoreSort; label: string; flex: number }[] = [
   { key: 'title', label: 'Chore', flex: 4 },
   { key: 'category', label: 'Category', flex: 2 },
@@ -75,10 +92,18 @@ export function ChoresTable({
   rows,
   onArchive,
   busy,
+  showArchived,
+  onShowArchived,
+  failed,
 }: {
   rows: readonly ChoreRowModel[];
-  onArchive: (choreIds: readonly string[], archived: boolean) => void;
+  onArchive: (chores: readonly ChoreRowModel[], archived: boolean) => void;
   busy: boolean;
+  /** Whether archived chores are in `rows` at all. */
+  showArchived: boolean;
+  onShowArchived: (next: boolean) => void;
+  /** Titles from the last bulk action that did not get written. */
+  failed: readonly string[];
 }) {
   const { colors } = useTheme();
   const router = useRouter();
@@ -112,8 +137,8 @@ export function ChoresTable({
   const visibleIds = visible.map((r) => r.chore.id);
   const allVisibleSelected = visibleIds.length > 0 && visibleIds.every((id) => selected.has(id));
   /** Only ever acts on what is on screen — see the note on `selected`. */
-  const actionable = visibleIds.filter((id) => selected.has(id));
-  const anyArchived = visible.some((r) => selected.has(r.chore.id) && r.chore.archived);
+  const actionable = visible.filter((r) => selected.has(r.chore.id));
+  const anyArchived = actionable.some((r) => r.chore.archived);
 
   const headerCell = (col: (typeof COLUMNS)[number]) => {
     const active = sort === col.key;
@@ -170,7 +195,51 @@ export function ChoresTable({
             ? `${String(rows.length)} chores`
             : `${String(visible.length)} of ${String(rows.length)}`}
         </Text>
+        {/*
+          The archived filter belongs here, not only on the phone screen.
+          It lived below the desktop early return for one review round, which
+          meant archived chores were never fetched on a laptop — so the Restore
+          branch could never light up and bulk archive was one-way, with no
+          recovery short of dragging the window narrow enough to get the phone
+          layout back.
+        */}
+        <Pressable
+          accessibilityRole="switch"
+          accessibilityState={{ checked: showArchived }}
+          accessibilityLabel={showArchived ? 'Hide archived chores' : 'Show archived chores'}
+          onPress={() => onShowArchived(!showArchived)}
+          style={{ paddingHorizontal: space.sm, paddingVertical: space.sm }}
+        >
+          <Text style={{ ...type.small, color: showArchived ? colors.text : colors.textMuted }}>
+            {showArchived ? 'Hide archived' : 'Show archived'}
+          </Text>
+        </Pressable>
       </View>
+
+      {failed.length > 0 ? (
+        /*
+         * What did not get written. The bulk path used to fire one mutation
+         * per chore through a single observer, so every failure but the last
+         * was detached and surfaced nowhere — rows simply stayed put and the
+         * person concluded the click had not registered.
+         */
+        <View
+          style={{
+            padding: space.md,
+            borderRadius: radius.md,
+            backgroundColor: colors.sunken,
+            borderWidth: 1,
+            borderColor: colors.danger,
+          }}
+        >
+          <Text style={{ ...type.bodyStrong, color: colors.danger }}>
+            {failed.length === 1
+              ? 'One chore could not be changed:'
+              : `${String(failed.length)} chores could not be changed:`}
+          </Text>
+          <Text style={{ ...type.small, color: colors.textMuted }}>{failed.join(', ')}</Text>
+        </View>
+      ) : null}
 
       {actionable.length > 0 ? (
         <View
@@ -223,7 +292,7 @@ export function ChoresTable({
           onPress={() =>
             setSelected(allVisibleSelected ? new Set() : new Set([...selected, ...visibleIds]))
           }
-          style={{ width: 18, height: 18 }}
+          style={TARGET}
         >
           <View
             style={{
@@ -286,7 +355,7 @@ export function ChoresTable({
                 accessibilityState={{ checked }}
                 accessibilityLabel={`Select ${row.title}`}
                 onPress={() => toggle(row.chore.id)}
-                style={{ width: 18, height: 18 }}
+                style={TARGET}
               >
                 <View
                   style={{
