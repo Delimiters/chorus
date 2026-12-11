@@ -9,7 +9,7 @@
     "userInterfaceStyle": "automatic",
     "ios": {
       "bundleIdentifier": "com.delimiters.chorus",
-      "buildNumber": "84",
+      "buildNumber": "85",
       "supportsTablet": false,
       "appleTeamId": "SY59JGZ44Y",
       "entitlements": {
