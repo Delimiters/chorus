@@ -325,10 +325,20 @@ struct ChorusWidgetView: View {
         var visible = Array(rows.prefix(shown))
         guard let held = entry.holding,
               !visible.contains(where: { $0.id == held }),
-              let row = rows.first(where: { $0.id == held })
+              let row = rows.first(where: { $0.id == held }),
+              /*
+               `visibleRows` returns `max(1, …)` on both paths and the caller
+               only renders when `candidates` is non-empty, so this is always
+               true. It is written as a condition rather than an
+               `if visible.isEmpty { return [row] }` arm because that arm was
+               dead *and* dishonest: it would have shown one row while the
+               footer went on printing "+N more" for all of them,
+               double-counting the held row. The swap below keeps the count
+               right — one in, one out.
+               */
+              !visible.isEmpty
         else { return visible }
 
-        if visible.isEmpty { return [row] }
         visible[visible.count - 1] = row
         return visible
     }

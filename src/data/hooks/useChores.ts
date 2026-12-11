@@ -16,7 +16,7 @@
 import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useMemo } from 'react';
 
-import { writeInBatches, type BulkWriteResult } from '@/core/chore/batch';
+import { writeInBatches, type BulkWriteResult } from '@/core/lib/batch';
 import type { CivilDate } from '@/core/civil/types';
 import { somedayKeyOf } from '@/core/recurrence/period';
 import { useActiveHouseholdId, useUserId } from '@/stores/sessionStore';

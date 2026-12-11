@@ -20,7 +20,7 @@
  */
 
 import { useRouter } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 
 import type { Chore } from '@/data/api/chores';
@@ -28,6 +28,8 @@ import type { CivilDate } from '@/core/civil/types';
 import { matchesSearch } from '@/core/chore/search';
 import { sortChores, type ChoreSort } from '@/core/chore/sortChores';
 import { describeSchedule } from '@/core/recurrence/describe';
+import { COLUMN_FLEX, INK_STRIPE } from '@/design/breakpoints';
+import { formatDayShort } from '@/features/common/format';
 import { useTheme } from '@/design/theme';
 import { MIN_TARGET, radius, space, type } from '@/design/tokens';
 
@@ -93,11 +95,12 @@ export function buildRows(
 /**
  * A real target around an 18pt box.
  *
- * "Web" is not the same as "a mouse": an iPad in Safari reports
- * `Platform.OS === 'web'` at 1024pt landscape, so it lands squarely in the
- * desktop layout while still being a touch device. An 18pt checkbox is the
- * failure this project has a standing rule about, and `MIN_TARGET` is that
- * rule. The box stays 18 — it is the hit area that grows.
+ * "Web" is not the same as "a mouse". `DESKTOP_MIN` is 1084, so a 1024pt
+ * iPad gets the phone layout — but a 12.9" one in landscape clears it, and so
+ * does any browser window dragged wide on a touchscreen laptop. The desktop
+ * layout is reachable with a thumb, and an 18pt checkbox is the failure this
+ * project has a standing rule about. `MIN_TARGET` is that rule: the box stays
+ * 18, it is the hit area that grows.
  */
 const BULK_CONTROL = {
   minHeight: MIN_TARGET,
@@ -113,11 +116,23 @@ const TARGET = {
   marginVertical: -(MIN_TARGET - 22) / 2,
 } as const;
 
+/** A full target that does not inflate the row. See `TARGET`. */
+const TICK_TARGET = {
+  minHeight: MIN_TARGET,
+  marginVertical: -(MIN_TARGET - 22) / 2,
+} as const;
+
+/*
+ * The weights come from `design/breakpoints`, which derives `DESKTOP_MIN`
+ * from them. Rebalancing the columns here therefore moves the breakpoint,
+ * rather than silently squeezing the Schedule column below the width its
+ * longest string needs.
+ */
 const COLUMNS: readonly { key: ChoreSort; label: string; flex: number }[] = [
-  { key: 'title', label: 'Chore', flex: 4 },
-  { key: 'category', label: 'Category', flex: 2 },
-  { key: 'who', label: 'Who', flex: 1.4 },
-  { key: 'schedule', label: 'Schedule', flex: 2.6 },
+  { key: 'title', label: 'Chore', flex: COLUMN_FLEX.title },
+  { key: 'category', label: 'Category', flex: COLUMN_FLEX.category },
+  { key: 'who', label: 'Who', flex: COLUMN_FLEX.who },
+  { key: 'schedule', label: 'Schedule', flex: COLUMN_FLEX.schedule },
 ];
 
 export function ChoresTable({
@@ -129,6 +144,7 @@ export function ChoresTable({
   showArchived,
   onShowArchived,
   failed,
+  failureReason = null,
 }: {
   rows: readonly ChoreRowModel[];
   onArchive: (chores: readonly ChoreRowModel[], archived: boolean) => void;
@@ -157,6 +173,14 @@ export function ChoresTable({
   onShowArchived: (next: boolean) => void;
   /** Titles from the last bulk action that did not get written. */
   failed: readonly string[];
+  /**
+   * Why, if there is a why.
+   *
+   * A systemic failure — an expired session, an RLS denial, no network — used
+   * to read as a wall of chore names with no cause and no suggestion, and
+   * pressing the button again produced the same wall.
+   */
+  failureReason?: string | null;
 }) {
   const { colors } = useTheme();
   const router = useRouter();
@@ -164,21 +188,6 @@ export function ChoresTable({
   const [sort, setSort] = useState<ChoreSort>('title');
   const [descending, setDescending] = useState(false);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
-  /*
-   * How many chores the last bulk action was given.
-   *
-   * Kept because the selection is cleared the moment the action fires, which
-   * made `disabled={busy}` unreachable dead code: `actionable.length` is 0 on
-   * the very next render, so the whole bar unmounted before `busy` could be
-   * observed. 286 writes take a handful of seconds at four at a time, and for
-   * those seconds there was no spinner, no disabled control and no count —
-   * the selection just vanished and nothing appeared to happen.
-   */
-  const [inFlight, setInFlight] = useState<number | null>(null);
-
-  useEffect(() => {
-    if (!busy) setInFlight(null);
-  }, [busy]);
 
   const visible = useMemo(() => {
     const found = rows.filter((r) =>
@@ -345,11 +354,33 @@ export function ChoresTable({
               ? 'One chore could not be changed:'
               : `${String(failed.length)} chores could not be changed:`}
           </Text>
+          {failureReason === null ? null : (
+            <Text style={{ ...type.small, color: colors.text }}>{failureReason}</Text>
+          )}
           <Text style={{ ...type.small, color: colors.textMuted }}>{failed.join(', ')}</Text>
         </View>
       ) : null}
 
-      {actionable.length > 0 || inFlight !== null ? (
+      {/*
+       * The selection is held until the writes land, rather than cleared when
+       * the button is pressed.
+       *
+       * Clearing on press made `disabled={busy}` unreachable — `actionable`
+       * was empty on the next render, so the bar unmounted before `busy`
+       * could be seen — and the first fix for that, an `inFlight` count
+       * cleared on a `busy` → false *transition*, had its own trap: a
+       * mutation that resolves before react-query's `notifyManager` fires
+       * (every write throwing synchronously, say) is never observed as
+       * pending, so the count was never cleared and the bar stayed up for
+       * ever reading "0 selected".
+       *
+       * Holding the selection needs no edge at all. It also gives a partial
+       * failure somewhere to go: the rows that succeeded leave `rows` on the
+       * refetch and drop out of `actionable` by themselves, so what stays
+       * selected is exactly what failed, ready to press again — rather than a
+       * banner of titles to go and find by hand in a table of 286.
+       */}
+      {actionable.length > 0 ? (
         <View
           style={{
             flexDirection: 'row',
@@ -362,8 +393,8 @@ export function ChoresTable({
           }}
         >
           <Text style={{ ...type.bodyStrong, color: colors.text, flex: 1 }}>
-            {busy && inFlight !== null
-              ? `Writing ${String(inFlight)}…`
+            {busy
+              ? `Writing ${String(actionable.length)}…`
               : `${String(actionable.length)} selected`}
           </Text>
           {busy ? null : (
@@ -372,9 +403,7 @@ export function ChoresTable({
                 accessibilityRole="button"
                 accessibilityLabel={allArchived ? 'Restore selected' : 'Archive selected'}
                 onPress={() => {
-                  setInFlight(actionable.length);
                   onArchive(actionable, !allArchived);
-                  setSelected(new Set());
                 }}
                 style={BULK_CONTROL}
               >
@@ -459,8 +488,22 @@ export function ChoresTable({
           return (
             <Pressable
               key={row.chore.id}
-              accessibilityRole="button"
-              accessibilityLabel={`Open ${row.title}`}
+              testID={`row:${row.title}`}
+              /*
+               * `none`, not `button`.
+               *
+               * ARIA treats a button's contents as presentational, so every
+               * control inside this row — the selection checkbox, and now the
+               * Someday tick — was announced by nothing. The tick is the only
+               * way to complete an unscheduled chore on a laptop, so it being
+               * correctly labelled and 44pt was not much use if a screen
+               * reader could not reach it.
+               *
+               * Clicking anywhere on the row still opens the chore, because
+               * that is worth having with a trackpad. The title below is the
+               * part that is announced and focusable.
+               */
+              accessibilityRole="none"
               onPress={() => router.push(`/chore/${row.chore.id}`)}
               style={({ hovered }: { hovered?: boolean }) => [
                 {
@@ -470,7 +513,7 @@ export function ChoresTable({
                   paddingHorizontal: space.md,
                   paddingVertical: space.sm,
                   borderRadius: radius.sm,
-                  borderLeftWidth: 3,
+                  borderLeftWidth: INK_STRIPE,
                   borderLeftColor: row.ink ?? 'transparent',
                   backgroundColor:
                     checked === true
@@ -478,7 +521,15 @@ export function ChoresTable({
                       : hovered === true
                         ? colors.sunken
                         : 'transparent',
-                  opacity: row.chore.archived ? 0.5 : 1,
+                  /*
+                   * Archived *or* already done. The phone screen moves a
+                   * finished one-time chore into its own section at half
+                   * opacity with a line through it; the table listed it at
+                   * full opacity, indistinguishable from outstanding work,
+                   * while the header counts above excluded it — so the
+                   * numbers did not describe the rows on screen.
+                   */
+                  opacity: row.chore.archived || row.doneOn !== null ? 0.5 : 1,
                 },
               ]}
             >
@@ -501,12 +552,34 @@ export function ChoresTable({
                 />
               </Pressable>
 
-              <Text
-                numberOfLines={1}
-                style={{ ...type.body, flex: COLUMNS[0]?.flex ?? 4, color: colors.text }}
+              <Pressable
+                accessibilityRole="link"
+                accessibilityLabel={`Open ${row.title}`}
+                onPress={(event) => {
+                  /*
+                   * Or the click reaches the row behind it as well and pushes
+                   * the same screen twice, leaving two presses of the
+                   * browser's Back button to get out. React Native's responder
+                   * system would have stopped at the inner press;
+                   * react-native-web dispatches a DOM click that bubbles. This
+                   * component is web-only, so the cast is contained here.
+                   */
+                  (event as unknown as { stopPropagation?: () => void }).stopPropagation?.();
+                  router.push(`/chore/${row.chore.id}`);
+                }}
+                style={{ flex: COLUMNS[0]?.flex ?? 4, justifyContent: 'center', ...TICK_TARGET }}
               >
-                {row.title}
-              </Text>
+                <Text
+                  numberOfLines={1}
+                  style={{
+                    ...type.body,
+                    color: colors.text,
+                    ...(row.doneOn === null ? {} : { textDecorationLine: 'line-through' as const }),
+                  }}
+                >
+                  {row.title}
+                </Text>
+              </Pressable>
               <Text
                 numberOfLines={1}
                 style={{
@@ -551,7 +624,16 @@ export function ChoresTable({
                     flexDirection: 'row',
                     alignItems: 'center',
                     gap: space.sm,
-                    minHeight: MIN_TARGET,
+                    /*
+                     * The same offset `TARGET` carries, and for the same
+                     * reason: 44pt of hit area in a row whose content is 22
+                     * makes that row stand a third taller than its
+                     * neighbours. Without it a library with Someday chores
+                     * scattered through an alphabetical sort has visibly
+                     * ragged row rhythm — which CI cannot see and the phone
+                     * cannot reproduce.
+                     */
+                    ...TICK_TARGET,
                   }}
                 >
                   <View
@@ -573,7 +655,13 @@ export function ChoresTable({
                       ...(row.doneOn === null ? {} : { textDecorationLine: 'line-through' }),
                     }}
                   >
-                    {row.doneOn === null ? row.scheduleText : `Done ${row.doneOn}`}
+                    {row.doneOn === null
+                      ? row.scheduleText
+                      : // Formatted, not the raw `CivilDate`. The comment above
+                        // promised "Done 3 Dec" and the first version printed
+                        // "Done 2026-03-15", so the same fact read two ways
+                        // depending on the width of the window.
+                        `Done ${formatDayShort(row.doneOn)}`}
                   </Text>
                 </Pressable>
               ) : (

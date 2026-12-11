@@ -305,8 +305,16 @@ export function ChoresScreen() {
             <Txt variant="display" accessibilityRole="header">
               Chores
             </Txt>
+            {/*
+              Every band the table is showing, so the counts add up to the
+              rows. `finished` was missing, so a household with three ticked-off
+              one-time chores read "5 ACTIVE · 2 SOMEDAY · 0 ARCHIVED" over ten
+              rows.
+            */}
             <Txt variant="mono" tone="faint">
-              {active.length} ACTIVE · {someday.length} SOMEDAY · {archived.length} ARCHIVED
+              {active.length} ACTIVE · {someday.length} SOMEDAY
+              {finished.length > 0 ? ` · ${String(finished.length)} DONE` : ''} · {archived.length}{' '}
+              ARCHIVED
             </Txt>
           </Stack>
           <ChoresTable
@@ -315,6 +323,7 @@ export function ChoresScreen() {
             showArchived={showArchived}
             onShowArchived={setShowArchived}
             failed={archiveMany.data?.failed ?? []}
+            failureReason={archiveMany.data?.firstError?.message ?? null}
             onNew={() => router.push('/chore/new')}
             /*
              * The same mutation the phone list ticks Someday chores off with.

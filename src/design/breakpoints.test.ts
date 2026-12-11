@@ -3,6 +3,7 @@ import { renderHook } from '@testing-library/react-native';
 import { MIN_TARGET, space } from './tokens';
 
 import {
+  COLUMN_FLEX,
   COLUMNS_MIN,
   CONTENT_MAX,
   FORM_MAX,
@@ -10,7 +11,9 @@ import {
   DESKTOP_MIN,
   isDesktop,
   isWeb,
+  INK_STRIPE,
   RAIL_WIDTH,
+  SCHEDULE_FLEX_SHARE,
   SCHEDULE_MIN,
   TABLE_CHROME,
   useIsDesktop,
@@ -70,13 +73,22 @@ describe('where the layout stops being a phone', () => {
      * the breakpoint, or the columns silently get squeezed again — which is
      * exactly how this was wrong twice.
      */
-    expect(TABLE_CHROME).toBe(2 * space.lg + 2 * space.md + 3 + MIN_TARGET + 4 * space.md);
+    expect(TABLE_CHROME).toBe(2 * space.lg + 2 * space.md + INK_STRIPE + MIN_TARGET + 4 * space.md);
   });
 
   it('leaves the Schedule column room for its longest string', () => {
-    // Schedule carries 2.6 of the row's 10 flex units.
-    const scheduleAtBreakpoint = (DESKTOP_MIN - RAIL_WIDTH - TABLE_CHROME) * (2.6 / 10);
+    const scheduleAtBreakpoint = (DESKTOP_MIN - RAIL_WIDTH - TABLE_CHROME) * SCHEDULE_FLEX_SHARE;
     expect(scheduleAtBreakpoint).toBeGreaterThanOrEqual(SCHEDULE_MIN);
+  });
+
+  it('derives Schedule\u2019s share from the weights the table renders', () => {
+    /*
+     * Not a copy of 2.6/10. Rebalancing the columns, or adding a fifth, has to
+     * move the breakpoint — otherwise `CONTENT_MIN` silently stops
+     * guaranteeing Schedule its 180pt and this is wrong a fourth time.
+     */
+    const total = Object.values(COLUMN_FLEX).reduce((sum, flex) => sum + flex, 0);
+    expect(SCHEDULE_FLEX_SHARE).toBe(COLUMN_FLEX.schedule / total);
   });
 
   it('leaves the content column at least as wide as it claims to need', () => {

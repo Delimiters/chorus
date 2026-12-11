@@ -71,8 +71,9 @@ function NavRow({
           alignItems: 'center',
           gap: space.sm,
           // A rail row is 15pt of text; `space.sm` either side made it 31,
-          // which is under the standing 44 and on a surface an iPad in Safari
-          // reaches (`Platform.OS === 'web'` at 1024pt landscape).
+          // which is under the standing 44. A rail is a pointer affordance,
+          // but web is not the same as a mouse: a large iPad in Safari clears
+          // `DESKTOP_MIN` in landscape and lands here with a thumb.
           minHeight: MIN_TARGET,
           paddingVertical: space.sm,
           paddingHorizontal: space.md,

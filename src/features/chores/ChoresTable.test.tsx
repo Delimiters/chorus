@@ -10,6 +10,7 @@ import { fireEvent, render, screen } from '@testing-library/react-native';
 
 import type { Chore } from '@/data/api/chores';
 import { civilDate } from '@/core/civil/date';
+import { formatDayShort } from '@/features/common/format';
 import { inkColor } from '@/design/inks';
 import { ThemeProvider } from '@/design/theme';
 import { MIN_TARGET } from '@/design/tokens';
@@ -34,6 +35,10 @@ const chore = (id: string, title: string, over: Partial<Chore> = {}): Chore =>
   }) as unknown as Chore;
 
 let mockDone: Record<string, string> = {};
+
+/** An unscheduled chore — the only kind this screen can tick off. */
+const someday = (id: string, title: string) =>
+  chore(id, title, { schedule: { rule: { kind: 'unscheduled' } } } as Partial<Chore>);
 
 const rowsFor = (chores: readonly Chore[]) =>
   buildRows(
@@ -97,6 +102,21 @@ beforeEach(() => {
  * did the latter, which returns the titles in *input* order and so could never
  * observe a sort at all.
  */
+/**
+ * The row container's resolved style, by testID.
+ *
+ * Not by label any more. The row used to carry `accessibilityLabel={`Open
+ * …`}` and `accessibilityRole="button"`, which hid every control inside it
+ * from a screen reader — ARIA treats a button's contents as presentational.
+ * The row is now an unannounced container and the *title* is the labelled
+ * link, so the stripe lives somewhere a label no longer reaches.
+ */
+function rowStyleOf(title: string): Record<string, unknown> {
+  const style = screen.getByTestId(`row:${title}`).props.style as
+    Record<string, unknown> | Record<string, unknown>[];
+  return Array.isArray(style) ? Object.assign({}, ...style) : style;
+}
+
 /** The row's resolved style, flattened out of the one-element array. */
 function styleOf(label: string): Record<string, unknown> {
   const style = screen.getByLabelText(label).props.style as
@@ -189,7 +209,7 @@ describe('what the row shows at a glance', () => {
 
     // `style` is a function on a Pressable, so the resolved value arrives as
     // an array of one object rather than the object itself.
-    expect(styleOf('Open Brush Witch')).toEqual(
+    expect(rowStyleOf('Brush Witch')).toEqual(
       expect.objectContaining({ borderLeftColor: inkColor('pink', false), borderLeftWidth: 3 }),
     );
   });
@@ -212,17 +232,41 @@ describe('what the row shows at a glance', () => {
       } as Partial<Chore>),
     ]);
 
-    const stripe: unknown = styleOf('Open Brush Witch')?.borderLeftColor;
+    const stripe: unknown = rowStyleOf('Brush Witch').borderLeftColor;
     expect(typeof stripe).toBe('string');
     expect(stripe).toMatch(/^#[0-9a-f]{6}$/i);
+  });
+
+  it('shows a finished one-time chore as finished', () => {
+    /*
+     * The phone moves a ticked-off one-time chore into its own section at half
+     * opacity with a line through it — "a finished one-time chore is done, not
+     * active". The table listed it at full opacity, identical to outstanding
+     * work, while the counts above it excluded the row entirely: three
+     * finished chores meant a header reading seven over ten rows.
+     */
+    mockDone = { a: '2026-03-15' };
+    show([
+      chore('a', 'Deep clean', {
+        schedule: {
+          rule: { kind: 'once', dueOn: '2026-03-10', granularity: 'day' },
+          startsOn: '2026-03-10',
+          endsOn: null,
+        },
+      } as unknown as Partial<Chore>),
+    ]);
+
+    expect(rowStyleOf('Deep clean').opacity).toBe(0.5);
+    expect(styleOf('Open Deep clean')).toBeTruthy();
+    expect(screen.getByText('Deep clean').props.style).toEqual(
+      expect.objectContaining({ textDecorationLine: 'line-through' }),
+    );
   });
 
   it('leaves a shared chore unstriped', () => {
     show([chore('a', 'Bins')]);
 
-    expect(styleOf('Open Bins')).toEqual(
-      expect.objectContaining({ borderLeftColor: 'transparent' }),
-    );
+    expect(rowStyleOf('Bins')).toEqual(expect.objectContaining({ borderLeftColor: 'transparent' }));
   });
 });
 
@@ -433,9 +477,6 @@ describe('ticking a Someday chore off', () => {
    * Someday chores produce no occurrences, so Today has nothing to tick, and
    * the editor has no checkbox. Created and permanently outstanding.
    */
-  const someday = (id: string, title: string) =>
-    chore(id, title, { schedule: { rule: { kind: 'unscheduled' } } } as Partial<Chore>);
-
   it('offers a tick on an unscheduled chore', () => {
     const onToggleDone = jest.fn();
     show([someday('a', 'Fix the gate')], jest.fn(), { onToggleDone });
@@ -454,6 +495,36 @@ describe('ticking a Someday chore off', () => {
     fireEvent.press(screen.getByLabelText('Mark Fix the gate not done'));
 
     expect(onToggleDone.mock.calls[0]?.[1]).toBe(false);
+  });
+
+  it('names the day it was done, rather than printing the stored date', () => {
+    /*
+     * `doneOn` is a `CivilDate` — a branded `'2026-03-15'` — and the first
+     * version interpolated it straight into the cell, so the table read "Done
+     * 2026-03-15" where the comment above it promised "Done 3 Dec" and where
+     * the phone row calls `formatDayShort`. The same fact, two ways, depending
+     * on the width of the window.
+     */
+    mockDone = { a: '2026-03-15' };
+    show([someday('a', 'Fix the gate')]);
+
+    expect(screen.getByText(`Done ${formatDayShort(civilDate('2026-03-15'))}`)).toBeTruthy();
+    expect(screen.queryByText('Done 2026-03-15')).toBeNull();
+  });
+
+  it('does not stand taller than every other row', () => {
+    /*
+     * `TARGET` offsets its 44pt hit area with a negative margin so the
+     * selection checkbox does not inflate the row. The tick did not, so any
+     * row with an unscheduled chore was about a third taller than its
+     * neighbours — visibly ragged in an alphabetical sort, and something
+     * neither CI nor the phone can show you.
+     */
+    show([someday('a', 'Fix the gate')]);
+
+    const tick = styleOf('Mark Fix the gate done');
+    expect(tick.minHeight).toBe(MIN_TARGET);
+    expect(tick.marginVertical).toBe(styleOf('Select Fix the gate').marginVertical);
   });
 
   it('offers no tick on a repeating chore', () => {
@@ -479,11 +550,11 @@ describe('the hit areas, on a surface that is not necessarily a mouse', () => {
    * "has a mouse": an iPad in Safari reports `Platform.OS === 'web'` at 1024pt
    * landscape, so every one of these is reachable with a thumb.
    */
-  const floorOf = (label: string): number => {
-    const style = styleOf(label);
+  const floorOfStyle = (style: Record<string, unknown>): number => {
     const min = style.minHeight ?? style.height;
     return typeof min === 'number' ? min : 0;
   };
+  const floorOf = (label: string): number => floorOfStyle(styleOf(label));
 
   it.each([
     'New chore',
@@ -494,6 +565,9 @@ describe('the hit areas, on a surface that is not necessarily a mouse', () => {
     'Sort by Schedule',
     'Select all',
     'Select Bins',
+    // The title is a link now rather than text inside a button, so it is a
+    // control in its own right and has to be one you can hit.
+    'Open Bins',
   ])('%s is at least MIN_TARGET tall', (label) => {
     show([chore('a', 'Bins')]);
 
@@ -517,12 +591,12 @@ describe('the hit areas, on a surface that is not necessarily a mouse', () => {
   });
 
   it('actually reads a height, rather than passing on a missing one', () => {
-    // The positive control. `floorOf` returns 0 for a control with no floor,
-    // so a label that does not resolve, or a style that stops carrying the
-    // number, has to fail rather than quietly reading as fine.
+    // The positive control. The row *container* sets no floor — its height
+    // comes from its contents — so if `floorOf` started returning a number
+    // for everything, this would catch it.
     show([chore('a', 'Bins')]);
 
-    expect(floorOf('Open Bins')).toBe(0);
+    expect(floorOfStyle(rowStyleOf('Bins'))).toBe(0);
   });
 });
 

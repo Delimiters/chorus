@@ -30,13 +30,30 @@ export const RAIL_WIDTH = 240;
 export const SCHEDULE_MIN = 180;
 
 /**
+ * How the chore table divides a row between its four columns.
+ *
+ * Here, in `design`, rather than in `ChoresTable` — because `DESKTOP_MIN` is
+ * *derived* from the share Schedule gets, and a copy of that number in the
+ * component would mean rebalancing the columns silently stopped guaranteeing
+ * Schedule its width. That is the same two-copies-of-one-number failure as
+ * `SIDEBAR_WIDTH` and `RAIL_WIDTH`; `ChoresTable` imports these.
+ */
+export const COLUMN_FLEX = {
+  title: 4,
+  category: 2,
+  who: 1.4,
+  schedule: 2.6,
+} as const;
+
+const FLEX_TOTAL = Object.values(COLUMN_FLEX).reduce((sum, flex) => sum + flex, 0);
+
+/**
  * What the four columns need between them.
  *
- * Schedule carries 2.6 of the 10 flex units `ChoresTable` divides the row
- * into, so the row's text area has to be that much larger than Schedule's own
- * minimum for Schedule not to ellipsise.
+ * The row's text area has to be larger than Schedule's own minimum by exactly
+ * the reciprocal of Schedule's share, or Schedule ellipsises.
  */
-export const SCHEDULE_FLEX_SHARE = 2.6 / 10;
+export const SCHEDULE_FLEX_SHARE = COLUMN_FLEX.schedule / FLEX_TOTAL;
 export const COLUMNS_MIN = Math.ceil(SCHEDULE_MIN / SCHEDULE_FLEX_SHARE);
 
 /**
@@ -57,6 +74,7 @@ export const COLUMNS_MIN = Math.ceil(SCHEDULE_MIN / SCHEDULE_FLEX_SHARE);
  * Written as the sum of the real tokens, so that raising `space.lg` or
  * `MIN_TARGET` moves the breakpoint instead of quietly squeezing the columns.
  */
+/** The owner stripe down a table row's left edge. `ChoresTable` draws it. */
 export const INK_STRIPE = 3;
 export const TABLE_CHROME = 2 * space.lg + 2 * space.md + INK_STRIPE + MIN_TARGET + 4 * space.md;
 
@@ -102,11 +120,13 @@ export const DESKTOP_MIN = RAIL_WIDTH + CONTENT_MIN;
  * True when there is room for the desktop shell, and we are somewhere it makes
  * sense.
  *
- * The `Platform.OS` half is not redundant with the width half. An iPad with
- * `supportsTablet` turned on would clear `DESKTOP_MIN` while still being a
- * touch device held in two hands, where a hover-oriented side rail would be
- * worse than the phone layout, not better. Web is where a pointer and a
- * keyboard can be assumed.
+ * The `Platform.OS` half is not redundant with the width half. A large iPad
+ * with `supportsTablet` turned on clears `DESKTOP_MIN` in landscape while
+ * still being a touch device held in two hands, where a hover-oriented side
+ * rail would be worse than the phone layout, not better. Web is where a
+ * pointer and a keyboard can at least be hoped for — which is not the same as
+ * assumed, so every control in the desktop layout still carries a 44pt
+ * target.
  */
 export function useIsDesktop(): boolean {
   const { width } = useWindowDimensions();
@@ -144,4 +164,30 @@ export function isWeb(platform: string): boolean {
 
 export function useIsWeb(): boolean {
   return isWeb(Platform.OS);
+}
+
+/**
+ * A centred column of at most `max`, on web; the plain background elsewhere.
+ *
+ * One helper rather than the same `web ? {…} : {…}` block copied into every
+ * route group's layout. There were three copies, already drifting — two
+ * keyed off `web` with `FORM_MAX`, one off `desktop` with `CONTENT_MAX` —
+ * which is the same two-copies-of-one-rule failure as `SIDEBAR_WIDTH` and
+ * `RAIL_WIDTH`.
+ *
+ * `marginHorizontal: 'auto'` is a react-native-web extension that React
+ * Native proper does not support, which is why the whole thing is behind
+ * `web` rather than applied unconditionally.
+ */
+export function columnContentStyle(
+  paper: string,
+  { web, max }: { web: boolean; max: number },
+): { backgroundColor: string } {
+  if (!web) return { backgroundColor: paper };
+  return {
+    backgroundColor: paper,
+    width: '100%',
+    maxWidth: max,
+    marginHorizontal: 'auto',
+  } as { backgroundColor: string };
 }

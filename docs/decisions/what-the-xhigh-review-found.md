@@ -212,3 +212,125 @@ URL. There was no `+html.tsx`. Added one, with the title, a description and
 `theme-color` for both grounds — and `shrink-to-fit=no` *without*
 `user-scalable=no`, because this is the build that exists for somebody whose
 hands hurt and who may well want the text bigger.
+
+---
+
+# Round two: what the re-review of the fixes found
+
+`docs/decisions` records this separately because the point is the pattern, not
+the list. Fifteen fixes produced fifteen new findings, and four of them were
+defects the fixes themselves introduced. This is the third time on this project
+that a fix for round one has been worse than what it replaced, which is why the
+rule is to re-review the fixes rather than the PR.
+
+## The fix that was worse than the bug
+
+Round one replaced "clear the selection on press, so `disabled={busy}` is
+unreachable" with an `inFlight` count cleared on a `busy` → **false
+transition**. That has its own trap: react-query notifies observers through
+`notifyManager`'s `setTimeout(cb, 0)`, so a mutation that resolves before that
+macrotask — every write throwing synchronously, which is what an expired
+session does — is never observed as pending. The transition never happens, the
+count is never cleared, and the bulk bar stays mounted for ever reading
+"0 selected" with a live Archive button that calls `onArchive([], true)`.
+
+**The fix is to need no edge at all: hold the selection until the writes
+land.** `disabled={busy}` then works as originally written, `inFlight` and its
+effect disappear, and a partial failure has somewhere to go — the rows that
+succeeded leave `rows` on the refetch and drop out of the selection by
+themselves, so what stays selected is exactly what failed, ready to press
+again. Before this, the banner named two chores and you had to go and find them
+by hand in a table of 286.
+
+## A comment that promised what the code did not do
+
+The Someday tick's cell carries a comment saying it reads *"Done 3 Dec"*. It
+read `Done 2026-03-15`, because `doneOn` is a branded `CivilDate` and it was
+interpolated raw. The phone row three hundred lines away calls `formatDayShort`
+on the same value. So the same fact rendered two ways depending on the width of
+the window — and the comment, which is the documentation of record here, was
+the thing asserting it did not.
+
+## The guard that reintroduced the failure it guarded against
+
+`writeInBatches` got `Math.max(1, Math.floor(concurrency))` to stop a
+concurrency of zero looping for ever. `Math.floor(NaN)` is `NaN`,
+`Math.max(1, NaN)` is `NaN`, `slice(0, NaN)` is empty, and `i += NaN` ends the
+loop on the first pass — so a `NaN` size writes **nothing** and returns
+`{ failed: [] }`: a silent total loss reported as complete success, in the
+module whose entire reason for existing is that the previous one lost errors
+quietly. `Number.isFinite` first.
+
+The same module also threw the error away — `catch { return item.title }` — so
+an expired session read as a wall of 286 chore names with no cause and no
+suggestion, and pressing the button again produced the same wall. It now
+carries the first error, because when a bulk action fails wholesale it fails
+for one reason.
+
+## Three comments the fixes made false
+
+Worth its own section because in a codebase whose comments are the
+documentation of record, a confident false statement is what makes the next
+pass re-litigate or restore the wrong thing.
+
+- Two files justified their 44pt targets with "an iPad in Safari reports
+  `Platform.OS === 'web'` at 1024pt landscape, so it lands squarely in the
+  desktop layout" — written *before* the same change set moved `DESKTOP_MIN` to
+  1084, which means a 1024pt iPad now gets the phone layout. The targets are
+  right; the reason was not.
+- `(app)/_layout.tsx` claimed that moving `useNoteBadge` into `WebShell` meant
+  "iOS no longer subscribes to the notes query". `(tabs)/_layout.tsx` calls it
+  on every platform and always has, because the tab bar needs the same number.
+  What moving it fixed was the ordering against the household guards, not the
+  subscription.
+
+## Two copies of one number, again
+
+The round-one fix for `SIDEBAR_WIDTH` / `RAIL_WIDTH` introduced
+`SCHEDULE_FLEX_SHARE = 2.6 / 10` in `breakpoints.ts` while `ChoresTable` kept
+its own `{ flex: 2.6 }`, and `INK_STRIPE = 3` was exported while the component
+went on writing `borderLeftWidth: 3`. Rebalancing the columns would have
+silently stopped `CONTENT_MIN` guaranteeing the Schedule column its width — the
+breakpoint wrong a fourth time, by exactly the mechanism just fixed.
+
+**The column weights now live in `design/breakpoints` and `ChoresTable` imports
+them.** Odd-looking, and correct: the breakpoint is *derived* from the share
+Schedule gets, so either they live together or the derivation is a lie.
+
+## Things the fixes did not reach
+
+- **`FORM_MAX` was applied to the sign-in screen and nowhere else.** That is
+  the screen used twice ever. The chore editor — used every day — went on
+  running its single column of labelled fields 1040pt wide, which is the exact
+  complaint `FORM_MAX` was introduced for. The eight editor routes now declare
+  it.
+- **A finished one-time chore rendered identically to an outstanding one** on
+  the desktop table, at full opacity with no strike, while the header counts
+  excluded it: three finished chores meant a header reading seven over ten
+  rows. The phone has a whole section and a comment about this.
+- **The Someday tick made its row a third taller than its neighbours**, because
+  `TARGET` offsets its 44pt hit area with a negative margin and the new tick
+  did not.
+
+## Nested controls nobody could reach
+
+The table row is `accessibilityRole="button"`, and ARIA treats a button's
+contents as presentational — so the selection checkbox and the new Someday tick
+were announced by nothing. The tick is the only way to complete an unscheduled
+chore on a laptop, so being correctly labelled and 44pt was not much use.
+
+**The row is now an unannounced container and the title is the labelled link.**
+Clicking anywhere on the row still opens the chore, which is worth having with
+a trackpad. That needs `stopPropagation` on the title: React Native's responder
+system would have stopped at the inner press, but react-native-web dispatches a
+DOM click that bubbles, so without it the title pushed the same screen twice
+and left two presses of Back to get out.
+
+## One finding that was already answered
+
+The review flagged the `vercel.json` rewrite destinations — `/chore/[id]`
+rather than `/chore/[id].html` — as unverifiable and a 404 risk for every
+shared deep link. Fair as a reading of the repo, and already settled in
+practice: all four dynamic routes have been curled against the live deployment
+on every deploy since, and return 200. `cleanUrls` does apply to rewrite
+destinations.

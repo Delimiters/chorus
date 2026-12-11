@@ -117,7 +117,7 @@ describe('what the screen hands the table', () => {
     ];
     renderScreen();
 
-    const style: unknown = screen.getByLabelText('Open Brush Witch').props.style;
+    const style: unknown = screen.getByTestId('row:Brush Witch').props.style;
     const flat = (Array.isArray(style) ? style[0] : style) as { borderLeftColor?: unknown };
 
     expect(flat.borderLeftColor).toBe(inkColor('pink', false));

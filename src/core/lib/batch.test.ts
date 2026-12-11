@@ -14,6 +14,7 @@ describe('writing many rows a few at a time', () => {
     expect(seen).toHaveLength(10);
     expect(new Set(seen).size).toBe(10);
     expect(result.failed).toEqual([]);
+    expect(result.firstError).toBeNull();
   });
 
   it('writes a count that is not a multiple of the batch size', async () => {
@@ -184,7 +185,32 @@ describe('when some of the writes fail', () => {
   it('never rejects, however much fails', async () => {
     await expect(
       writeInBatches(items(3), async () => Promise.reject(new Error('down'))),
-    ).resolves.toEqual({ failed: ['Chore 0', 'Chore 1', 'Chore 2'] });
+    ).resolves.toEqual({
+      failed: ['Chore 0', 'Chore 1', 'Chore 2'],
+      firstError: new Error('down'),
+    });
+  });
+
+  it('carries the first error, so a wall of titles has a cause', async () => {
+    /*
+     * Without this, an expired session reads as 286 chore names and nothing
+     * else: no message, no suggestion, and pressing the button again produces
+     * the same wall. When a bulk action fails wholesale it fails for one
+     * reason, so the first one is enough.
+     */
+    const result = await writeInBatches(items(4), async (item) =>
+      Promise.reject(new Error(`no: ${item.id}`)),
+    );
+
+    expect(result.firstError?.message).toBe('no: id-0');
+  });
+
+  it('wraps a thrown non-Error so the caller always gets a message', async () => {
+    const result = await writeInBatches(items(1), () => {
+      throw 'just a string';
+    });
+
+    expect(result.firstError?.message).toBe('just a string');
   });
 });
 
@@ -230,4 +256,29 @@ describe('the batch size', () => {
     expect(seen).toHaveLength(3);
     expect(result.failed).toEqual([]);
   });
+
+  it.each([NaN, Number.POSITIVE_INFINITY])(
+    'still writes everything when the size is %p',
+    async (size) => {
+      /*
+       * The silent total loss. `Math.max(1, Math.floor(NaN))` is `NaN`, so
+       * `slice(0, NaN)` is empty and `i += NaN` ends the loop on the first
+       * pass: nothing written, `{ failed: [] }` returned, and the caller
+       * reports complete success. Exactly the failure this module exists to
+       * prevent, introduced by the guard meant to prevent it.
+       */
+      const seen: string[] = [];
+      const result = await writeInBatches(
+        items(5),
+        async (item) => {
+          seen.push(item.id);
+          return Promise.resolve();
+        },
+        size,
+      );
+
+      expect(seen).toHaveLength(5);
+      expect(result.failed).toEqual([]);
+    },
+  );
 });

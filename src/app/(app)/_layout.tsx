@@ -17,7 +17,13 @@ import { useWidgetSync } from '@/data/hooks/useWidget';
 import { usePushRegistration } from '@/data/hooks/usePushRegistration';
 import { useReminderPolicy, useReminderStore } from '@/stores/reminderStore';
 import { LoadingState } from '@/design/components';
-import { CONTENT_MAX, useIsDesktop, useIsWeb } from '@/design/breakpoints';
+import {
+  columnContentStyle,
+  CONTENT_MAX,
+  FORM_MAX,
+  useIsDesktop,
+  useIsWeb,
+} from '@/design/breakpoints';
 import { Sidebar } from '@/features/shell/Sidebar';
 import { View } from 'react-native';
 import { useNoteBadge } from '@/features/notes/useUnseenNotes';
@@ -26,6 +32,23 @@ import { useActiveHouseholdId, useAuthStatus } from '@/stores/sessionStore';
 import { useViewStore } from '@/stores/viewStore';
 import { useNoteSeenStore } from '@/stores/noteSeenStore';
 import { useRoutineStore } from '@/stores/routineStore';
+
+/**
+ * The screens in this group that are forms rather than lists.
+ *
+ * Kept beside the layout that applies it, because `contentStyle` is a
+ * stack-wide option and this is the only place that can narrow one screen.
+ */
+const EDITOR_ROUTES = [
+  'chore/new',
+  'chore/[id]',
+  'note/new',
+  'note/[id]',
+  'category/new',
+  'category/[id]',
+  'routine/new',
+  'routine/[id]',
+] as const;
 
 export default function AppLayout() {
   const status = useAuthStatus();
@@ -99,27 +122,39 @@ export default function AppLayout() {
     <Stack
       screenOptions={{
         headerShown: false,
-        contentStyle: desktop
-          ? /*
-             * A reading column rather than the whole window.
-             *
-             * At 1440 the rows ran the full width, which put a chore's title
-             * at the far left and its category and age at the far right with a
-             * hand's breadth of nothing between — the eye has to travel the
-             * whole way to pair them up. `marginHorizontal: 'auto'` centres
-             * it; react-native-web supports auto margins where React Native
-             * proper does not, which is the sort of thing that must never
-             * reach the phones and cannot, because `desktop` is false there.
-             */
-            {
-              backgroundColor: colors.paper,
-              width: '100%',
-              maxWidth: CONTENT_MAX,
-              marginHorizontal: 'auto',
-            }
-          : { backgroundColor: colors.paper },
+        /*
+         * A reading column rather than the whole window.
+         *
+         * At 1440 the rows ran the full width, which put a chore's title at
+         * the far left and its category and age at the far right with a hand's
+         * breadth of nothing between — the eye has to travel the whole way to
+         * pair them up.
+         */
+        contentStyle: columnContentStyle(colors.paper, { web: desktop, max: CONTENT_MAX }),
       }}
-    />
+    >
+      {/*
+        The editors are forms, and a form wants a much narrower column than a
+        table does.
+        
+        `FORM_MAX` was introduced for the sign-in screen and applied only
+        there, which fixed the screen used twice ever and left the chore
+        editor — used every day — running its single column of labelled fields
+        1040pt wide, which is the exact complaint `FORM_MAX` exists for.
+        
+        Listed per route because `contentStyle` is a stack-wide option and
+        these are the only screens in the group that are forms.
+      */}
+      {EDITOR_ROUTES.map((name) => (
+        <Stack.Screen
+          key={name}
+          name={name}
+          options={{
+            contentStyle: columnContentStyle(colors.paper, { web: desktop, max: FORM_MAX }),
+          }}
+        />
+      ))}
+    </Stack>
   );
 
   /*
@@ -157,9 +192,12 @@ export default function AppLayout() {
  * `useNoteBadge` must not run before the household resolves — `useUnseenNotes`
  * records that as a load-bearing invariant, held by the guards in `AppLayout`
  * — and a hook cannot be called after an early return. Rendering a child
- * below the guards is how the call gets to be below them. On a phone this
- * component never mounts, so iOS no longer subscribes to the notes query to
- * compute a badge nothing displays.
+ * below the guards is how the call gets to be below them.
+ *
+ * It does *not* stop iOS computing the badge, and an earlier version of this
+ * comment claimed it did. The tab bar needs the same number, so
+ * `(tabs)/_layout.tsx` calls `useNoteBadge()` on every platform and always
+ * has. What moving it here fixes is the ordering, not the subscription.
  */
 function WebShell({ desktop, children }: { desktop: boolean; children: React.ReactNode }) {
   const colors = useColors();
