@@ -27,6 +27,8 @@ const TODAY = civilDate('2026-08-27'); // a Thursday
 
 const mockRaised: { choreId: string; flaggedOn: string }[] = [];
 const mockLowered: { choreId: string }[] = [];
+/** Makes the read fail, for the "unknown rather than absent" tests. */
+let mockListFails = false;
 let mockLowerFails = false;
 
 /**
@@ -39,7 +41,10 @@ let mockLowerFails = false;
 let mockServerRows: { choreId: string; userId: string; flaggedOn: string }[] = [];
 
 jest.mock('../api/flags', () => ({
-  listFlags: jest.fn(async () => mockServerRows),
+  listFlags: jest.fn(async () => {
+    if (mockListFails) throw new Error('offline');
+    return mockServerRows;
+  }),
   raiseFlag: jest.fn(async (input: { choreId: string; userId: string; flaggedOn: string }) => {
     mockRaised.push({ choreId: input.choreId, flaggedOn: input.flaggedOn });
     mockServerRows = [

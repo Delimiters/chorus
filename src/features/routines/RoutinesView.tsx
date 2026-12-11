@@ -16,6 +16,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { addDays, compareCivil } from '@/core/civil/date';
 import type { CivilDate } from '@/core/civil/types';
+import { linkedChoreTarget } from '@/core/routines/link';
 import type { RoutineOccurrence } from '@/core/routines/project';
 import { useMembers } from '@/data/hooks/useHousehold';
 import { useUserId } from '@/stores/sessionStore';
@@ -88,6 +89,10 @@ export function RoutinesView({ today, onAdd, onOpen, myInk }: Props) {
    * the answer is null and the tick is a routine tick alone — inventing a
    * completion for a day the chore was never due would distort the
    * expected-versus-actual figure the stats screen reports.
+   *
+   * The lookup itself moved to `core/routines/link.ts`, because the home-screen
+   * widget's drain needs the same answer and two copies would be two chances at
+   * the bug described there.
    */
   const choreToday = useToday_View();
   /*
@@ -101,18 +106,8 @@ export function RoutinesView({ today, onAdd, onOpen, myInk }: Props) {
    * nothing on screen to say so. A chore linked to a floating schedule never
    * ticked at all, in either direction.
    */
-  const linkedChoreFor = (linkedChoreId: string | null): LinkedChoreTick | null => {
-    if (linkedChoreId === null || !isToday) return null;
-    const dueToday = choreToday.agenda.find(
-      (occ) => occ.choreId === linkedChoreId && occ.dueOn === today,
-    );
-    if (dueToday === undefined) return null;
-    return {
-      choreId: dueToday.choreId,
-      occurrenceKey: dueToday.occurrenceKey,
-      dueOn: dueToday.dueOn,
-    };
-  };
+  const linkedChoreFor = (linkedChoreId: string | null): LinkedChoreTick | null =>
+    isToday ? linkedChoreTarget(choreToday.agenda, linkedChoreId, today) : null;
 
   const byMember = useMemo(() => {
     const map = new Map<string, { name: string; ink: string }>();

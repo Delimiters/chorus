@@ -18,6 +18,41 @@ Newest first.
 
 ---
 
+## 2026-12-11 — The routine widget is a second widget, not a mode of the first
+
+**Decided:** two `StaticConfiguration`s in one extension, two snapshot files in
+one App Group, two pairs of tap queues.
+
+**Why not one widget with a toggle:** a widget has no persistent UI state to
+toggle with, and a configurable one would mean an `IntentConfiguration` and a
+parameter the person has to set per placement. Two entries in the gallery is
+what "I want both on my home screen" actually looks like.
+
+**Why two files rather than two sections of one:**
+`WidgetCenter.reloadAllTimelines()` is the only reload the bridge has, and iOS
+budgets roughly 40–70 a day across *all* of an app's widgets. One file holding
+both projections means a chore tick changes the routine widget's bytes, so its
+publish fingerprint differs, so a reload is spent redrawing content that did not
+move. Spending the budget on no-ops is how a widget ends up stale all evening —
+a complaint this project has already had.
+
+**Why two tap queues — the one that is about correctness.** The app replays a
+chore tick through `useToggleCompletion` and a routine tick through
+`useToggleRoutine`, which may also complete a linked chore in the same
+transaction. A shared queue would mean deciding what each key named by looking
+it up in a list that may not have loaded yet, which is exactly how the chore
+drain's first version discarded every tick made before the app was opened. A
+routine key landing in `pendingTicks` is replayed against chore occurrences,
+matches nothing, and is **acknowledged as archived**: the tap is gone, silently.
+
+`contract.test.ts` asserts the four queue keys, the two hold keys and the two
+`kind` strings are all distinct, *and* that each intent file reaches only for
+its own `TapQueue`/`TapHold`. `RoutineTickIntent` was written from `TickIntent`.
+
+Full write-up: `docs/decisions/a-widget-for-your-routine.md`.
+
+---
+
 ## 2026-12-11 — Reversed: one invalidation for the whole household
 
 **Was:** every write and every realtime event invalidated `qk.household(id)` —
