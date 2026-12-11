@@ -3,8 +3,15 @@
  *
  * Keys nest by household, which means a single broad invalidation —
  * `invalidateQueries({ queryKey: qk.household(id) })` — refreshes everything
- * scoped to that household. That is exactly what the realtime handler does. See
- * docs/ARCHITECTURE.md.
+ * scoped to that household. Item CRUD still uses it, where the blast radius is
+ * genuinely wide and a save-button pause is expected.
+ *
+ * **The ticks and the realtime handler do not.** About fifteen queries under
+ * that prefix are active at once on the Today tab and `invalidateQueries`
+ * refetches every active match, so one checkbox was thirty round trips.
+ * `src/data/realtimeKeys.ts` maps each table to the keys it feeds; a mutation
+ * invalidates the keys holding rows it wrote. Add a key here and that file's
+ * test will require you to classify it. See docs/ARCHITECTURE.md.
  *
  * **There is deliberately no `occurrences` key.** Occurrences are not server
  * state; there is nothing to fetch. `useOccurrences` composes the chores,
@@ -23,15 +30,38 @@ export const qk = {
   /** Every household the user belongs to. */
   myHouseholds: () => [...qk.all, 'my-households'] as const,
 
+  /**
+   * The prefix everything about one household hangs from.
+   *
+   * **Not a query key.** The household *row* is `householdRow` below, one
+   * segment deeper, so that a realtime event on `households` can refresh the
+   * settings without invalidating every chore, completion and note under the
+   * same prefix. It was the query key, which made the two indistinguishable.
+   */
   household: (householdId: string) => [...qk.all, 'household', householdId] as const,
+
+  /**
+   * The household row itself: name, time zone, day break, week start, auto-plan.
+   *
+   * Small and read by nearly every screen — `useToday` is derived from the time
+   * zone and the day break, so this value decides which civil date everything
+   * else buckets into. Worth its own key for exactly that reason: it has to be
+   * refreshable on its own.
+   */
+  householdRow: (householdId: string) => [...qk.household(householdId), 'row'] as const,
 
   members: (householdId: string) => [...qk.household(householdId), 'members'] as const,
   categories: (householdId: string) => [...qk.household(householdId), 'categories'] as const,
 
   /**
-   * Routines nest under the household key like everything else, so the realtime
-   * handler's broad invalidation picks them up with no extra wiring — even
-   * though most rows in them are private to one person.
+   * Routines nest under the household key like everything else, even though
+   * most rows in them are private to one person — RLS decides what arrives, not
+   * the key.
+   *
+   * They are reached by `routine_items` and `routine_completions` in
+   * `realtimeKeys.ts`, and by `household_members`, because `share_routine` is a
+   * column on that table: flipping it changes which of your housemate's items
+   * come back without `routine_items` being written at all.
    */
   /** Every subtask in the household; the screens filter by chore themselves. */
   flags: (householdId: string) => [...qk.household(householdId), 'flags'] as const,

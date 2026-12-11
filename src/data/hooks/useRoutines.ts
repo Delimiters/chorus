@@ -406,12 +406,30 @@ export function useToggleRoutine() {
           { queryKey: chorePrefix },
           (existing) => {
             if (!Array.isArray(existing)) return existing;
-            const mine = (row: CompletionInput) =>
-              row.occurrenceKey === chore.occurrenceKey && row.completedBy === userId;
-            const without = existing.filter((row) => !mine(row));
-            if (!complete) return without;
+
+            if (!complete) {
+              // Only yours, per the `completed_by` condition above.
+              return existing.filter(
+                (row) => !(row.occurrenceKey === chore.occurrenceKey && row.completedBy === userId),
+              );
+            }
+
+            /*
+             * Already done by *anybody* means the RPC writes nothing, so
+             * neither does this.
+             *
+             * `on conflict (chore_id, occurrence_key) do nothing` is a
+             * uniqueness on the occurrence, not on the person — so appending a
+             * row attributed to you beside your housemate's left two
+             * completions for one occurrence until the refetch landed. The row
+             * was briefly credited to the wrong person, and anything counting
+             * completions double-counted it: the stats screen's
+             * actual-versus-expected is exactly that count.
+             */
+            if (existing.some((row) => row.occurrenceKey === chore.occurrenceKey)) return existing;
+
             return [
-              ...without,
+              ...existing,
               {
                 choreId: chore.choreId,
                 occurrenceKey: chore.occurrenceKey,
@@ -431,18 +449,27 @@ export function useToggleRoutine() {
     },
 
     /**
-     * The two completion prefixes, and nothing else.
+     * The completion prefixes, and the flags a chore completion clears.
      *
      * Not awaited and not the household prefix — see the same note on
-     * `useToggleCompletion`. The chore one only when a chore was actually
+     * `useToggleCompletion`. The chore keys only when a chore was actually
      * ticked: a routine item with no link due today writes one row in one
      * table.
+     *
+     * `qk.flags` because `chore_completions_clear_flags` is an `after insert`
+     * trigger that deletes every flag on the completed chore. The server
+     * changes a second table without being asked, so the client has to know
+     * about it; without this the "!!" sits on the row until the flag's own
+     * DELETE arrives over realtime.
      */
-    onSettled: (_data, _error, { chore }) => {
+    onSettled: (_data, _error, { chore, complete }) => {
       if (householdId === null) return;
       void queryClient.invalidateQueries({ queryKey: qk.routineCompletionsAll(householdId) });
       if (chore != null) {
         void queryClient.invalidateQueries({ queryKey: qk.completionsAll(householdId) });
+        // Only on completing: the trigger is `after insert`, and un-ticking
+        // does not bring a cleared flag back.
+        if (complete) void queryClient.invalidateQueries({ queryKey: qk.flags(householdId) });
       }
     },
   });

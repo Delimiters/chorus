@@ -459,6 +459,11 @@ describe('the blast radius of one tick', () => {
     client.setQueryData(qk.subtasks(HOUSEHOLD), []);
     client.setQueryData(qk.routineList(HOUSEHOLD, { archived: false }), { items: [] });
     client.setQueryData(qk.flags(HOUSEHOLD), []);
+    /*
+     * The household row, which is now one segment deeper than the prefix — so
+     * a tick that invalidated `qk.household(id)` would show up here.
+     */
+    client.setQueryData(qk.householdRow(HOUSEHOLD), { timeZone: 'UTC', weekStartsOn: 0 });
   };
 
   const neighbours = (client: QueryClient) =>
@@ -469,6 +474,7 @@ describe('the blast radius of one tick', () => {
         ['routines', qk.routineList(HOUSEHOLD, { archived: false })],
         ['flags', qk.flags(HOUSEHOLD)],
         ['members', qk.members(HOUSEHOLD)],
+        ['household', qk.householdRow(HOUSEHOLD)],
       ] as const
     )
       .filter(([, key]) => client.getQueryState(key)?.isInvalidated === true)
@@ -489,6 +495,31 @@ describe('the blast radius of one tick', () => {
     );
   });
 
+  /**
+   * The flags, which a completion changes **server-side and unasked**.
+   *
+   * `chore_completions_clear_flags` is an `after insert` trigger that deletes
+   * every flag on the completed chore. So "a completion writes one row in one
+   * table" is false, and the narrowing left the "!!" sitting on the row until
+   * the flag's own DELETE echoed back over realtime — in a file that already
+   * carries the bug report for realtime going quiet.
+   *
+   * This is the test that says the blast radius is decided by which *tables*
+   * changed, not by how little the mutation sent.
+   */
+  it('refreshes the flags the completion trigger clears', async () => {
+    const { client, wrapper } = setup();
+    seedNeighbours(client);
+    const { result } = renderHook(() => useToggleCompletion(), { wrapper });
+
+    await act(async () => {
+      result.current.mutate({ item, complete: true });
+    });
+
+    await waitFor(() => expect(mockComplete).toHaveBeenCalledTimes(1));
+    expect(neighbours(client)).toEqual(['flags']);
+  });
+
   it('leaves every other query in the household alone', async () => {
     const { client, wrapper } = setup();
     seedNeighbours(client);
@@ -499,10 +530,19 @@ describe('the blast radius of one tick', () => {
     });
 
     await waitFor(() => expect(mockComplete).toHaveBeenCalledTimes(1));
-    expect(neighbours(client)).toEqual([]);
+    // Everything except the flags, which the trigger above accounts for.
+    expect(neighbours(client).filter((name) => name !== 'flags')).toEqual([]);
   });
 
-  it('leaves them alone on an un-tick too', async () => {
+  /**
+   * An un-tick is one table, and the trigger is `after insert`.
+   *
+   * Taking a tick back does not bring the cleared flag back — deliberately, so
+   * there is no third state where a flag survived being dealt with and then
+   * undone. So the un-tick direction must *not* refresh the flags, and this is
+   * the assertion that would notice an unconditional invalidation.
+   */
+  it('leaves them alone on an un-tick, flags included', async () => {
     const { client, wrapper } = setup();
     seedNeighbours(client);
     const { result } = renderHook(() => useToggleCompletion(), { wrapper });

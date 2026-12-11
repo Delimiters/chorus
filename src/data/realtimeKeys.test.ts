@@ -14,7 +14,13 @@
 
 import { civilDate } from '@/core/civil/date';
 import { qk } from './queryKeys';
-import { keysForTables, REALTIME_KEYS, TABLES, type RealtimeTable } from './realtimeKeys';
+import {
+  filterFor,
+  keysForTables,
+  REALTIME_KEYS,
+  TABLES,
+  type RealtimeTable,
+} from './realtimeKeys';
 
 const HOUSEHOLD = 'house-1';
 const FROM = civilDate('2026-03-15');
@@ -57,6 +63,45 @@ describe('each table', () => {
      * was a PostgREST round trip on every tick.
      */
     for (const untouched of [qk.notes(HOUSEHOLD), qk.members(HOUSEHOLD), qk.chores(HOUSEHOLD)]) {
+      expect(keys.some((key) => invalidates(key, untouched))).toBe(false);
+    }
+  });
+
+  /**
+   * The household row, which was refreshed by nothing for one review round.
+   *
+   * `public.households` has been published to realtime since the first
+   * migration and was subscribed by nobody, so a day-break or time-zone change
+   * reached the other phone only when some *other* table's event happened to
+   * trigger the whole-household invalidation. Narrowing that invalidation took
+   * the accident away and left nothing in its place — and this value decides
+   * which civil date every chore and routine buckets into.
+   */
+  it('maps the household row, and filters it on its own primary key', () => {
+    const keys = keysForTables(['households'], HOUSEHOLD);
+    expect(keys).toEqual([qk.householdRow(HOUSEHOLD)]);
+
+    /*
+     * `id`, not `household_id`. This is the one subscribed table that *is* a
+     * household rather than belonging to one, and a Postgres filter naming a
+     * column the table does not have matches nothing and reports nothing.
+     */
+    expect(filterFor('households', HOUSEHOLD)).toBe(`id=eq.${HOUSEHOLD}`);
+    expect(filterFor('chores', HOUSEHOLD)).toBe(`household_id=eq.${HOUSEHOLD}`);
+  });
+
+  it('refreshing the household row does not refresh everything under it', () => {
+    /*
+     * The reason `householdRow` exists. `qk.household(id)` is the prefix of
+     * every key in this file, so mapping the table to it would restore the
+     * whole-household invalidation under a new name.
+     */
+    const keys = keysForTables(['households'], HOUSEHOLD);
+    for (const untouched of [
+      qk.notes(HOUSEHOLD),
+      qk.chores(HOUSEHOLD),
+      qk.completionsAll(HOUSEHOLD),
+    ]) {
       expect(keys.some((key) => invalidates(key, untouched))).toBe(false);
     }
   });
@@ -127,7 +172,10 @@ describe('coverage of the query keys', () => {
   const NOT_REALTIME: Readonly<Record<string, string>> = {
     me: 'Your own profile, outside the household prefix. Changes only when you change it.',
     myHouseholds: 'Which households you belong to. Changed by joining, which reloads anyway.',
-    household: 'The household row itself: name, time zone, day break. Not a published table.',
+    household:
+      'A prefix, not a query. The household row is `householdRow`, one segment deeper, ' +
+      'which the `households` table maps to — so this exists only for the broad ' +
+      'invalidations that item CRUD still uses.',
     routines:
       'A grouping prefix over the item list and the completions, never a query of its own. ' +
       'Both of its children are mapped; invalidating the parent to refresh either one is ' +

@@ -633,21 +633,39 @@ export function useToggleCompletion() {
      * the phone's main thread. Jake: *"It seems like it waits for the server and
      * it makes the whole thing really slow."*
      *
-     * A completion writes exactly one row in `chore_completions`. Everything
-     * else the tick changes on screen — the agenda, the plan, the widget
-     * snapshot, the reminder queue — is *computed* from this cache and
-     * re-renders for free. Invalidating those keys as well would be the
-     * "second scheduler" mistake in cache form: asking the server to confirm
-     * something the server never knew.
+     * **Two keys on a tick, one on an un-tick, and the second is the one a diff
+     * of this file would miss.** A completion writes one row in
+     * `chore_completions` — and
+     * `chore_completions_clear_flags`, an `after insert` trigger, deletes every
+     * flag on that chore. So a tick changes two tables, one of them without the
+     * client asking. Without `qk.flags` here the "!!" stayed on the row until
+     * the flag's own DELETE echoed back over realtime, and this file already
+     * carries the bug report for realtime going quiet: *"sometimes when emily
+     * archives or edits a chore on her daily plan, it still shows up on mine
+     * unchanged"*.
+     *
+     * Everything *else* the tick changes on screen — the agenda, the plan, the
+     * widget snapshot, the reminder queue — is computed from these caches and
+     * re-renders for free. Invalidating those keys as well would be the "second
+     * scheduler" mistake in cache form: asking the server to confirm something
+     * the server never knew. The test is whether a *table* changed, not whether
+     * a view did.
      *
      * Not awaited, deliberately. Awaiting it kept the mutation `pending` until
      * every refetch landed, which is what the widget's drain loop serialises
      * on — so replaying four ticks made on the home screen took four times the
      * refetch, in series, before any of them was acknowledged.
      */
-    onSettled: () => {
+    onSettled: (_data, _error, { complete }) => {
       if (householdId === null) return;
       void queryClient.invalidateQueries({ queryKey: qk.completionsAll(householdId) });
+      /*
+       * Only on completing. The trigger is `after insert`, and un-ticking does
+       * not bring a cleared flag back — deliberately: a flag that survived
+       * being dealt with and then undone would be a third state nobody asked
+       * for. So an un-tick changes one table and refreshes one key.
+       */
+      if (complete) void queryClient.invalidateQueries({ queryKey: qk.flags(householdId) });
     },
   });
 }

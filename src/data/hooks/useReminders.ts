@@ -61,7 +61,7 @@ export function useReminderSync({ policy, enabled = notificationsAvailable }: Op
   // `items`, not `agenda`: the collapse rule hides superseded misses, which is
   // right for a screen and wrong here — every future occurrence is a real thing
   // to be reminded about.
-  const { items, chores } = useOccurrences(window);
+  const { items, chores, isLoading: choresLoading } = useOccurrences(window);
 
   /*
    * Which chores asked to keep asking.
@@ -87,7 +87,34 @@ export function useReminderSync({ policy, enabled = notificationsAvailable }: Op
    * is not you. A local notification fires on the phone that scheduled it, so
    * planning somebody else's routine could only ever buzz the wrong person.
    */
-  const { occurrences: routines } = useRoutineDay(today, { showOthers: false });
+  const { occurrences: routines, isLoading: routinesLoading } = useRoutineDay(today, {
+    showOthers: false,
+  });
+
+  /**
+   * Whether the plan below describes the real day yet.
+   *
+   * **The guard that keeps an empty plan from being believed**, and the first
+   * version of the queue diff did not have it. `items` and `routines` are `[]`
+   * for several round trips after launch, so `plan` is `[]` too — and
+   * `reminderDelta(null, [])` asks for the whole queue to be cleared, which is
+   * the right answer for a person with no reminders and a catastrophe for one
+   * who simply has not finished loading. Launch the app offline and 750ms later
+   * every pending reminder, keep-alive included, was gone with nothing written
+   * back and nothing to restore it until a launch that actually loaded.
+   *
+   * The blunt reconcile this replaced was immune by accident: `written` started
+   * as the empty string and so did the fingerprint of an empty plan, so the
+   * effect returned early and never touched the OS.
+   *
+   * An empty result and an unloaded query are indistinguishable unless you ask.
+   */
+  const ready =
+    enabled &&
+    userId !== null &&
+    household.data !== undefined &&
+    !choresLoading &&
+    !routinesLoading;
 
   const plan = useMemo<readonly PlannedReminder[]>(() => {
     if (!enabled || userId === null) return [];
@@ -138,11 +165,13 @@ export function useReminderSync({ policy, enabled = notificationsAvailable }: Op
   const generation = useRef(0);
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!ready) return;
 
     /*
-     * Every field the OS was told is in the comparison, not just the time.
+     * A cheap bail, so an unchanged plan does not arm a timer. The delta that
+     * is actually applied is recomputed inside the timeout — see below.
      *
+     * Every field the OS was told is in the comparison, not just the time.
      * `reminderDelta` compares `insistent` and `body` as well as the date and
      * the hour, and both have been the bug before. Without `insistent`, turning
      * the nag switch on for a chore whose ladder is entirely truncated by the
@@ -150,28 +179,51 @@ export function useReminderSync({ policy, enabled = notificationsAvailable }: Op
      * matched, the write was skipped, and the reminder stayed silent until some
      * unrelated change forced a replan.
      */
-    const delta = reminderDelta(written.current, plan);
-    if (isEmptyDelta(delta)) return;
+    if (isEmptyDelta(reminderDelta(written.current, plan))) return;
 
     if (timer.current !== null) clearTimeout(timer.current);
     timer.current = setTimeout(() => {
       timer.current = null;
       const mine = (generation.current += 1);
       void (async () => {
+        /**
+         * **While a write is in flight, the queue's contents are unknown.**
+         *
+         * The record is cleared before the first native call and restored only
+         * when the whole delta landed, which is the only version of this that
+         * is correct under every interleaving. Three things it fixes:
+         *
+         * - A run abandoned part-way through left the record claiming a
+         *   reminder was queued that it had already cancelled, and the next
+         *   delta was computed from that wrong baseline — so the reminder was
+         *   never rescheduled for the rest of the session. Reporting it through
+         *   `apply`'s return value was not enough on its own: the generation
+         *   check above it returned first, so the repair branch could never be
+         *   reached.
+         * - The delta used to be computed during render and applied 750ms
+         *   later, by which time `written.current` could have moved.
+         * - An overtaking run now reads `null` and rewrites the queue whole,
+         *   rather than diffing against a baseline the abandoned run disturbed.
+         *
+         * The cost is a full rewrite after an overtaken run, which needs two
+         * plan changes inside the debounce *and* a native loop slower than it.
+         * That is the safe direction to be wrong in.
+         */
+        const baseline = written.current;
+        written.current = null;
+        const delta = reminderDelta(baseline, plan);
+        if (isEmptyDelta(delta)) {
+          written.current = plan;
+          return;
+        }
+
         if (delta.schedule.length > 0) {
           const allowed = await localTransport.ensurePermission();
           if (!allowed || mine !== generation.current) return;
         }
         const applied = await localTransport.apply(delta, () => mine === generation.current);
-        if (mine !== generation.current) return;
-        /*
-         * A half-applied delta leaves the queue in a state no plan describes,
-         * so the record goes back to "unknown" and the next pass rewrites
-         * everything. The old code recorded the fingerprint regardless, which
-         * on a blunt cancel-and-rewrite only cost a stale skip; against a diff
-         * it would mean never repairing the half-written queue.
-         */
-        written.current = applied ? plan : null;
+        if (!applied || mine !== generation.current) return;
+        written.current = plan;
       })();
     }, SETTLE_MS);
 
@@ -179,5 +231,5 @@ export function useReminderSync({ policy, enabled = notificationsAvailable }: Op
       if (timer.current !== null) clearTimeout(timer.current);
       timer.current = null;
     };
-  }, [plan, enabled]);
+  }, [plan, ready]);
 }

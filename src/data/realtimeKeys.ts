@@ -50,31 +50,49 @@ import { qk } from './queryKeys';
  */
 export const REALTIME_KEYS = {
   /**
+   * The household row: name, time zone, day break, week start, auto-plan.
+   *
+   * **Filtered on `id`, not `household_id`**, because this is the one
+   * subscribed table that *is* the household rather than belonging to one. The
+   * loop used to apply `household_id=eq.…` to everything, which is why `column`
+   * is required on every entry below rather than defaulting: a filter naming a
+   * column the table does not have is a subscription that matches nothing, and
+   * it reports nothing.
+   *
+   * It was published to realtime from the first migration and subscribed by
+   * nobody, so a day-break change reached the other phone only when some
+   * *other* table's event happened to trigger the whole-household
+   * invalidation. `qk.householdRow` exists so this can be refreshed on its own
+   * now that the invalidation is precise.
+   */
+  households: { column: 'id', keys: (id: string) => [qk.householdRow(id)] },
+
+  /**
    * The chore list, and the unwindowed one-time list beside it.
    *
    * Both, because `listOneTimeChores` is a second read of the same table that
    * no window contains — a chore created today with no recurrence is only in
    * that one.
    */
-  chores: (id: string) => [qk.chores(id), qk.oneTimeChores(id)],
+  chores: { column: 'household_id', keys: (id: string) => [qk.chores(id), qk.oneTimeChores(id)] },
 
-  chore_flags: (id: string) => [qk.flags(id)],
+  chore_flags: { column: 'household_id', keys: (id: string) => [qk.flags(id)] },
 
-  plan_entries: (id: string) => [qk.planAll(id)],
+  plan_entries: { column: 'household_id', keys: (id: string) => [qk.planAll(id)] },
 
   /**
    * What was taken off a plan on purpose. Its own key, because the dismissal
    * mutation must not invalidate the entries it just finished rewriting.
    */
-  plan_dismissals: (id: string) => [qk.planDismissalsAll(id)],
+  plan_dismissals: { column: 'household_id', keys: (id: string) => [qk.planDismissalsAll(id)] },
 
-  chore_completions: (id: string) => [qk.completionsAll(id)],
+  chore_completions: { column: 'household_id', keys: (id: string) => [qk.completionsAll(id)] },
 
-  chore_exceptions: (id: string) => [qk.exceptionsAll(id)],
+  chore_exceptions: { column: 'household_id', keys: (id: string) => [qk.exceptionsAll(id)] },
 
-  chore_turns: (id: string) => [qk.turns(id)],
+  chore_turns: { column: 'household_id', keys: (id: string) => [qk.turns(id)] },
 
-  household_notes: (id: string) => [qk.notes(id)],
+  household_notes: { column: 'household_id', keys: (id: string) => [qk.notes(id)] },
 
   /**
    * Three, and the two beyond `members` are the ones a per-table map is easy
@@ -90,25 +108,46 @@ export const REALTIME_KEYS = {
    * display name changed. A test caught that, which is the argument for the
    * extra key existing at all.
    */
-  household_members: (id: string) => [qk.members(id), qk.routineListAll(id), qk.invites(id)],
+  household_members: {
+    column: 'household_id',
+    keys: (id: string) => [qk.members(id), qk.routineListAll(id), qk.invites(id)],
+  },
 
-  routine_items: (id: string) => [qk.routineListAll(id)],
+  routine_items: { column: 'household_id', keys: (id: string) => [qk.routineListAll(id)] },
 
-  routine_completions: (id: string) => [qk.routineCompletionsAll(id)],
+  routine_completions: {
+    column: 'household_id',
+    keys: (id: string) => [qk.routineCompletionsAll(id)],
+  },
 
   /**
    * Steps and their ticks share one prefix, because the sheet's
    * single-occurrence query and the lists' batched one both hold a tick and
    * leaving either stale would make two views of one step disagree on screen.
    */
-  chore_subtasks: (id: string) => [qk.subtasks(id)],
-  chore_subtask_ticks: (id: string) => [qk.subtasks(id)],
-} as const satisfies Record<string, (householdId: string) => readonly QueryKey[]>;
+  chore_subtasks: { column: 'household_id', keys: (id: string) => [qk.subtasks(id)] },
+  chore_subtask_ticks: { column: 'household_id', keys: (id: string) => [qk.subtasks(id)] },
+} as const satisfies Record<
+  string,
+  { readonly column: string; readonly keys: (householdId: string) => readonly QueryKey[] }
+>;
 
 export type RealtimeTable = keyof typeof REALTIME_KEYS;
 
 /** Every table the household channel subscribes to. */
 export const TABLES = Object.keys(REALTIME_KEYS) as readonly RealtimeTable[];
+
+/**
+ * Which column scopes a table's events to this household.
+ *
+ * `household_id` for everything that belongs to a household, `id` for the
+ * household itself. Declared per entry rather than defaulted because the
+ * default was silently wrong for the one table that differs, and a Postgres
+ * filter naming an absent column matches nothing and says nothing.
+ */
+export function filterFor(table: RealtimeTable, householdId: string): string {
+  return `${REALTIME_KEYS[table].column}=eq.${householdId}`;
+}
 
 /**
  * The keys to invalidate for a burst of events, de-duplicated.
@@ -127,7 +166,7 @@ export function keysForTables(
 ): readonly QueryKey[] {
   const seen = new Map<string, QueryKey>();
   for (const table of tables) {
-    for (const key of REALTIME_KEYS[table](householdId)) {
+    for (const key of REALTIME_KEYS[table].keys(householdId)) {
       seen.set(JSON.stringify(key), key);
     }
   }

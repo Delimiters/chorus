@@ -1,15 +1,19 @@
 /**
  * Keeping two phones in step.
  *
- * One channel per household, and every change does the same broad thing:
- * invalidate the household key and let the queries refetch. No surgical cache
- * patching — a two-person household's entire dataset is a few kilobytes, and
- * surgical patching is where realtime bugs live. Correctness over cleverness.
+ * One channel per household. Each change invalidates the queries whose stored
+ * rows that table supplies — the map is in `../realtimeKeys`, and so is the
+ * reasoning for narrowing this from one whole-household invalidation per event.
  *
- * Two things make that cheap enough to be the obvious choice. The occurrence
- * list is *computed*, so a refetch of three small tables re-derives the whole
- * agenda with no extra round trips. And the invalidation is debounced, so
- * completing four chores in a row is one refetch rather than four.
+ * **Still no surgical cache patching.** Nothing here writes a row into a cache;
+ * every entry in that map names keys to *refetch*, so a wrong one makes a
+ * screen stale until the next foreground rather than wrong. That was the real
+ * content of the "correctness over cleverness" argument this replaced.
+ *
+ * Two things keep it cheap. The occurrence list is *computed*, so a refetch of
+ * one small table re-derives the whole agenda with no extra round trips. And
+ * the invalidation is debounced, so completing four chores in a row is one
+ * refetch pass rather than four.
  */
 
 import { useQueryClient } from '@tanstack/react-query';
@@ -18,7 +22,7 @@ import { AppState, type AppStateStatus } from 'react-native';
 
 import { useActiveHouseholdId } from '@/stores/sessionStore';
 import { qk } from '../queryKeys';
-import { keysForTables, TABLES, type RealtimeTable } from '../realtimeKeys';
+import { filterFor, keysForTables, TABLES, type RealtimeTable } from '../realtimeKeys';
 import { supabase } from '../supabase';
 
 /**
@@ -132,6 +136,12 @@ export function useRealtimeHousehold(): void {
            * this device. RLS already stops it being *readable*; this stops it
            * being *sent*, which matters on a metered connection.
            *
+           * **The column is per table**, from `../realtimeKeys`:
+           * `household_id` for everything that belongs to a household, and `id`
+           * for `households` itself. This was `household_id` for every table,
+           * which is a filter naming a column that table does not have — it
+           * matches nothing and reports nothing.
+           *
            * It only works on DELETE where replica identity is FULL — otherwise
            * Postgres emits just the primary key and there is no `household_id`
            * to match on. The core schema sets FULL on `chore_completions` and
@@ -141,7 +151,7 @@ export function useRealtimeHousehold(): void {
            * update), and `household_members` will if a "leave household" action
            * is ever added.
            */
-          filter: `household_id=eq.${householdId}`,
+          filter: filterFor(table, householdId),
         },
         () => schedule(table),
       );

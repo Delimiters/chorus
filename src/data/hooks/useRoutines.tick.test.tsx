@@ -304,6 +304,72 @@ describe('a routine item linked to a chore', () => {
   });
 
   /**
+   * `on conflict do nothing` is a uniqueness on the *occurrence*, not the person.
+   *
+   * When Emily has already completed the linked chore, `tick_routine` writes
+   * nothing — so neither should the patch. Appending a row attributed to Jake
+   * beside hers left **two completions for one occurrence** until the refetch
+   * landed: the row was briefly credited to the wrong person, and anything
+   * counting completions double-counted it. The stats screen's
+   * actual-versus-expected figure is exactly that count.
+   *
+   * The fixture is the discriminating one: the only existing row is somebody
+   * else's, so a patch that filtered on `completedBy === userId` keeps it and
+   * appends.
+   */
+  it('does not add a second completion when your housemate already did it', async () => {
+    const theirs: CompletionInput = {
+      choreId: 'dishes',
+      occurrenceKey: 'dishes:2026-03-16',
+      completedOn: TODAY,
+      completedBy: THEM,
+    };
+    const { client, wrapper } = setup({ chores: [theirs] });
+    const { result } = renderHook(() => useToggleRoutine(), { wrapper });
+
+    await act(async () => {
+      result.current.mutate({
+        occurrence: occurrence('wash-up'),
+        complete: true,
+        on: TODAY,
+        chore,
+      });
+    });
+
+    await waitFor(() => expect(mockComplete).toHaveBeenCalledTimes(1));
+    expect(choresIn(client)).toEqual([theirs]);
+  });
+
+  it('still records your own routine completion in that case', async () => {
+    /*
+     * The chore half is a no-op; the routine half is not. Without this the
+     * test above would pass against a patch that did nothing at all.
+     */
+    const { client, wrapper } = setup({
+      chores: [
+        {
+          choreId: 'dishes',
+          occurrenceKey: 'dishes:2026-03-16',
+          completedOn: TODAY,
+          completedBy: THEM,
+        },
+      ],
+    });
+    const { result } = renderHook(() => useToggleRoutine(), { wrapper });
+
+    await act(async () => {
+      result.current.mutate({
+        occurrence: occurrence('wash-up'),
+        complete: true,
+        on: TODAY,
+        chore,
+      });
+    });
+
+    await waitFor(() => expect(routinesIn(client)).toHaveLength(1));
+  });
+
+  /**
    * The asymmetry that a naive patch gets wrong.
    *
    * `untick_routine` deletes the chore completion only `where completed_by =

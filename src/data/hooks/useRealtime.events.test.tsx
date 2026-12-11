@@ -78,6 +78,7 @@ function setup() {
   client.setQueryData(qk.members(HOUSEHOLD), []);
   client.setQueryData(qk.chores(HOUSEHOLD), { chores: [] });
   client.setQueryData(qk.subtasks(HOUSEHOLD), []);
+  client.setQueryData(qk.householdRow(HOUSEHOLD), { timeZone: 'UTC', weekStartsOn: 0 });
 
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
@@ -95,6 +96,7 @@ function stale(client: QueryClient): readonly string[] {
     ['members', qk.members(HOUSEHOLD)],
     ['chores', qk.chores(HOUSEHOLD)],
     ['subtasks', qk.subtasks(HOUSEHOLD)],
+    ['householdRow', qk.householdRow(HOUSEHOLD)],
   ];
   return named
     .filter(([, key]) => client.getQueryState(key)?.isInvalidated === true)
@@ -139,6 +141,20 @@ describe('an event on one table', () => {
     const client = setup();
     emit('routine_completions');
     expect(stale(client)).toEqual(['routineCompletions']);
+  });
+
+  /**
+   * The household's own settings, which nothing refreshed for one review round.
+   *
+   * `households` is published to realtime and was subscribed by nobody, so a
+   * day-break change on one phone reached the other only when some other
+   * table's event triggered the broad invalidation. The time zone and the day
+   * break decide which civil date everything buckets into.
+   */
+  it('refreshes the household row, and nothing under it', () => {
+    const client = setup();
+    emit('households');
+    expect(stale(client)).toEqual(['householdRow']);
   });
 
   it('refreshes members, and the routine list that depends on sharing', () => {
@@ -215,6 +231,7 @@ describe('a re-join', () => {
     expect([...stale(client)].sort()).toEqual([
       'chores',
       'completions',
+      'householdRow',
       'members',
       'notes',
       'routineCompletions',
@@ -231,6 +248,6 @@ describe('a re-join', () => {
     act(() => {
       jest.advanceTimersByTime(300);
     });
-    expect(stale(client)).toHaveLength(6);
+    expect(stale(client)).toHaveLength(7);
   });
 });

@@ -64,7 +64,7 @@ export function useMyHouseholds() {
 export function useHousehold() {
   const householdId = useActiveHouseholdId();
   return useQuery({
-    queryKey: qk.household(householdId ?? '__none__'),
+    queryKey: qk.householdRow(householdId ?? '__none__'),
     queryFn: householdId === null ? skipToken : () => getHousehold(householdId),
   });
 }
