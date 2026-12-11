@@ -107,6 +107,19 @@ export const CONTENT_MAX = 1040;
 export const FORM_MAX = 420;
 
 /**
+ * How wide an *editor* is allowed to get.
+ *
+ * Wider than `FORM_MAX`, because the two are not the same shape. Sign-in is
+ * two fields and a button, and 420 suits it. The chore editor is a form with
+ * grids in it — twenty-odd category chips, priority tabs, a recurrence picker
+ * — and at 420 the categories wrapped onto seven rows where they had taken
+ * three. Narrower than `CONTENT_MAX` all the same: a labelled field 1040pt
+ * wide puts its label a foot from its cursor, which is the complaint
+ * `FORM_MAX` exists for.
+ */
+export const EDITOR_MAX = 640;
+
+/**
  * Where the layout stops being a phone.
  *
  * Deliberately *not* a device size. A laptop window dragged narrow should

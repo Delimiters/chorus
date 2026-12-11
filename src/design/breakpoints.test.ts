@@ -6,6 +6,7 @@ import {
   COLUMN_FLEX,
   COLUMNS_MIN,
   CONTENT_MAX,
+  EDITOR_MAX,
   FORM_MAX,
   CONTENT_MIN,
   DESKTOP_MIN,
@@ -101,10 +102,15 @@ describe('where the layout stops being a phone', () => {
     expect(CONTENT_MAX).toBeGreaterThanOrEqual(CONTENT_MIN);
   });
 
-  it('keeps a form narrower than a table', () => {
-    // A form is one column of labelled fields; a table is rows with two edges
-    // to pair up. Sharing a width would make one of them wrong.
-    expect(FORM_MAX).toBeLessThan(CONTENT_MAX);
+  it('orders the three column widths by what they hold', () => {
+    /*
+     * A sign-in box is two fields; an editor is a form with grids in it; a
+     * table is rows with two edges to pair up. Each needs more room than the
+     * last, and sharing a width would make at least one of them wrong — at
+     * `FORM_MAX` the editor's category chips wrapped onto seven rows.
+     */
+    expect(FORM_MAX).toBeLessThan(EDITOR_MAX);
+    expect(EDITOR_MAX).toBeLessThan(CONTENT_MAX);
   });
 
   it('is not a device width', () => {

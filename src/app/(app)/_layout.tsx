@@ -20,7 +20,7 @@ import { LoadingState } from '@/design/components';
 import {
   columnContentStyle,
   CONTENT_MAX,
-  FORM_MAX,
+  EDITOR_MAX,
   useIsDesktop,
   useIsWeb,
 } from '@/design/breakpoints';
@@ -140,7 +140,9 @@ export default function AppLayout() {
         `FORM_MAX` was introduced for the sign-in screen and applied only
         there, which fixed the screen used twice ever and left the chore
         editor — used every day — running its single column of labelled fields
-        1040pt wide, which is the exact complaint `FORM_MAX` exists for.
+        1040pt wide. `EDITOR_MAX` rather than `FORM_MAX` because an editor is
+        a different shape from a sign-in box: at 420 the twenty-odd category
+        chips wrapped onto seven rows where they had taken three.
         
         Listed per route because `contentStyle` is a stack-wide option and
         these are the only screens in the group that are forms.
@@ -150,7 +152,7 @@ export default function AppLayout() {
           key={name}
           name={name}
           options={{
-            contentStyle: columnContentStyle(colors.paper, { web: desktop, max: FORM_MAX }),
+            contentStyle: columnContentStyle(colors.paper, { web: desktop, max: EDITOR_MAX }),
           }}
         />
       ))}
