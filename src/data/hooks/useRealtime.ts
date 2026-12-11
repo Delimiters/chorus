@@ -1,15 +1,19 @@
 /**
  * Keeping two phones in step.
  *
- * One channel per household, and every change does the same broad thing:
- * invalidate the household key and let the queries refetch. No surgical cache
- * patching — a two-person household's entire dataset is a few kilobytes, and
- * surgical patching is where realtime bugs live. Correctness over cleverness.
+ * One channel per household. Each change invalidates the queries whose stored
+ * rows that table supplies — the map is in `../realtimeKeys`, and so is the
+ * reasoning for narrowing this from one whole-household invalidation per event.
  *
- * Two things make that cheap enough to be the obvious choice. The occurrence
- * list is *computed*, so a refetch of three small tables re-derives the whole
- * agenda with no extra round trips. And the invalidation is debounced, so
- * completing four chores in a row is one refetch rather than four.
+ * **Still no surgical cache patching.** Nothing here writes a row into a cache;
+ * every entry in that map names keys to *refetch*, so a wrong one makes a
+ * screen stale until the next foreground rather than wrong. That was the real
+ * content of the "correctness over cleverness" argument this replaced.
+ *
+ * Two things keep it cheap. The occurrence list is *computed*, so a refetch of
+ * one small table re-derives the whole agenda with no extra round trips. And
+ * the invalidation is debounced, so completing four chores in a row is one
+ * refetch pass rather than four.
  */
 
 import { useQueryClient } from '@tanstack/react-query';
@@ -18,6 +22,7 @@ import { AppState, type AppStateStatus } from 'react-native';
 
 import { useActiveHouseholdId } from '@/stores/sessionStore';
 import { qk } from '../queryKeys';
+import { filterFor, keysForTables, TABLES, type RealtimeTable } from '../realtimeKeys';
 import { supabase } from '../supabase';
 
 /**
@@ -29,40 +34,12 @@ import { supabase } from '../supabase';
  */
 const DEBOUNCE_MS = 250;
 
-/** Tables worth listening to. Each is something the agenda derives from. */
-const TABLES = [
-  'chores',
-  // A flag raised on one phone should appear on the other: half its value is
-  // saying "this is on my mind" without a conversation.
-  'chore_flags',
-  // A plan made on one phone should show on the other: seeing what your
-  // housemate has taken on today is half the reason to share a list.
-  'plan_entries',
-  // What was taken off a plan on purpose. Published by its migration but
-  // subscribed by nobody, so a removal reached the other phone only
-  // incidentally — via the `plan_entries` delete — which is an unordered race
-  // against the very refetch the fill depends on.
-  'plan_dismissals',
-  'chore_completions',
-  'chore_exceptions',
-  // Whose turn one occurrence is. A change on one phone has to reach the other,
-  // or the two disagree about who is doing the bins tonight.
-  'chore_turns',
-  // The note board is the one place in the app two people might be typing at
-  // once; a stale copy is exactly what makes last-write-wins feel arbitrary.
-  'household_notes',
-  'household_members',
-  // Routine rows are mostly private, but a shared routine's state is exactly
-  // what the other phone is rendering — a tick has to reach it. RLS decides
-  // which rows actually arrive.
-  'routine_items',
-  'routine_completions',
-  // Ticking a step is the other phone's business too, the same as ticking a
-  // chore. The definitions are here so a step added on one phone appears on
-  // the other without a manual refresh.
-  'chore_subtasks',
-  'chore_subtask_ticks',
-] as const;
+/*
+ * The table list and what each table feeds now live together in
+ * `../realtimeKeys`, so a table cannot be subscribed with no mapping. Re-read
+ * that file before adding one: the reasoning for narrowing this from a whole-
+ * household invalidation is there, and so is the rule for a new entry.
+ */
 
 export function useRealtimeHousehold(): void {
   const householdId = useActiveHouseholdId();
@@ -88,16 +65,62 @@ export function useRealtimeHousehold(): void {
   useEffect(() => {
     if (householdId === null) return;
 
-    const invalidate = () => {
+    /**
+     * Everything this household holds.
+     *
+     * Kept for the two cases where it is the honest answer: coming back to the
+     * app, and re-joining a channel that dropped. Realtime does not replay what
+     * happened while the socket was down, so "anything may have changed" is
+     * literally true there — and both are rare enough that the cost the
+     * per-table map exists to avoid does not apply.
+     */
+    const invalidateAll = () => {
       void queryClient.invalidateQueries({ queryKey: qk.household(householdId) });
     };
 
-    const schedule = () => {
+    /**
+     * Only what the tables that fired actually feed.
+     *
+     * One tick of one checkbox used to refetch every active query under the
+     * household prefix — about fifteen round trips, twice, since your own write
+     * echoes back through this channel. See `../realtimeKeys`.
+     */
+    const invalidateFor = (tables: ReadonlySet<RealtimeTable>) => {
+      for (const key of keysForTables(tables, householdId)) {
+        void queryClient.invalidateQueries({ queryKey: key });
+      }
+    };
+
+    /**
+     * Which tables have fired since the debounce last ran, and whether a
+     * catch-up is owed.
+     *
+     * A set rather than one table, because the debounce exists to coalesce a
+     * burst and a burst can span tables: ticking a routine item linked to a
+     * chore writes both completion tables in one transaction.
+     */
+    let pending = new Set<RealtimeTable>();
+    let pendingAll = false;
+
+    const flush = () => {
+      timer.current = null;
+      const tables = pending;
+      const all = pendingAll;
+      pending = new Set();
+      pendingAll = false;
+      if (all) invalidateAll();
+      else invalidateFor(tables);
+    };
+
+    const schedule = (table: RealtimeTable | null) => {
+      /*
+       * A catch-up subsumes any table in the same burst, so the two are not
+       * additive: `pendingAll` wins and the set is not consulted.
+       */
+      if (table === null) pendingAll = true;
+      else pending.add(table);
       if (timer.current !== null) clearTimeout(timer.current);
-      timer.current = setTimeout(() => {
-        timer.current = null;
-        invalidate();
-      }, DEBOUNCE_MS);
+      timer.current = setTimeout(flush, DEBOUNCE_MS);
     };
 
     const channel = supabase.channel(`household:${householdId}`);
@@ -113,6 +136,12 @@ export function useRealtimeHousehold(): void {
            * this device. RLS already stops it being *readable*; this stops it
            * being *sent*, which matters on a metered connection.
            *
+           * **The column is per table**, from `../realtimeKeys`:
+           * `household_id` for everything that belongs to a household, and `id`
+           * for `households` itself. This was `household_id` for every table,
+           * which is a filter naming a column that table does not have — it
+           * matches nothing and reports nothing.
+           *
            * It only works on DELETE where replica identity is FULL — otherwise
            * Postgres emits just the primary key and there is no `household_id`
            * to match on. The core schema sets FULL on `chore_completions` and
@@ -122,9 +151,9 @@ export function useRealtimeHousehold(): void {
            * update), and `household_members` will if a "leave household" action
            * is ever added.
            */
-          filter: `household_id=eq.${householdId}`,
+          filter: filterFor(table, householdId),
         },
-        schedule,
+        () => schedule(table),
       );
     }
     /**
@@ -163,8 +192,12 @@ export function useRealtimeHousehold(): void {
            * A flapping connection joins repeatedly, and an un-debounced catch-up
            * refetched the whole household on each one — the storm the debounce
            * exists to stop, entered by the one path that skipped it.
+           *
+           * `null` for "everything": a re-join means the socket was down for
+           * an unknown stretch and realtime replays nothing, so no set of
+           * tables describes what may have moved.
            */
-          schedule();
+          schedule(null);
           return;
         }
 
@@ -209,7 +242,7 @@ export function useRealtimeHousehold(): void {
      * return to a list that is however stale as the time you were away.
      */
     const onAppState = (next: AppStateStatus) => {
-      if (next === 'active') invalidate();
+      if (next === 'active') invalidateAll();
     };
     const subscription = AppState.addEventListener('change', onAppState);
 
