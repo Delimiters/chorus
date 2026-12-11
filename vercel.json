@@ -3,19 +3,42 @@
   "buildCommand": "npx expo export --platform web",
   "outputDirectory": "dist",
   "framework": null,
+  "cleanUrls": true,
+  "trailingSlash": false,
   "rewrites": [
-    { "source": "/chore/:id", "destination": "/chore/[id].html" },
-    { "source": "/note/:id", "destination": "/note/[id].html" },
-    { "source": "/category/:id", "destination": "/category/[id].html" },
-    { "source": "/routine/:id", "destination": "/routine/[id].html" }
+    {
+      "source": "/chore/:id",
+      "destination": "/chore/[id]"
+    },
+    {
+      "source": "/note/:id",
+      "destination": "/note/[id]"
+    },
+    {
+      "source": "/category/:id",
+      "destination": "/category/[id]"
+    },
+    {
+      "source": "/routine/:id",
+      "destination": "/routine/[id]"
+    }
   ],
   "headers": [
     {
       "source": "/(.*)",
       "headers": [
-        { "key": "X-Frame-Options", "value": "DENY" },
-        { "key": "X-Content-Type-Options", "value": "nosniff" },
-        { "key": "Referrer-Policy", "value": "no-referrer" },
+        {
+          "key": "X-Frame-Options",
+          "value": "DENY"
+        },
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "no-referrer"
+        },
         {
           "key": "Strict-Transport-Security",
           "value": "max-age=31536000; includeSubDomains"
@@ -24,7 +47,12 @@
     },
     {
       "source": "/_expo/static/(.*)",
-      "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }]
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
+      ]
     }
   ]
 }
