@@ -68,9 +68,15 @@ jest.mock('@/data/hooks/useChores', () => ({
  *
  * Not asserted anywhere in this file: nothing here renders `ChoresScreen` with
  * `desktop` true, because `useIsDesktop()` is false under the native preset.
- * The desktop branch is covered by `ChoresTable.test.tsx`, which renders the
- * table directly. An earlier comment here claimed "spied on by the desktop
- * tests below" and there were none.
+ * An earlier comment here claimed "spied on by the desktop tests below" and
+ * there were none.
+ *
+ * The desktop branch is covered in two places instead:
+ * `ChoresTable.test.tsx` renders the table directly, and
+ * `ChoresScreenDesktop.test.tsx` mocks the breakpoint rather than accepting
+ * it, so the screen's own desktop wiring is tested too. Leaving that
+ * untested is what hid the screen handing the table an ink *name* where a
+ * colour was required.
  */
 const mockArchive = jest.fn();
 

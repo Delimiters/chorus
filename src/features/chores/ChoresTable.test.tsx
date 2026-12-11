@@ -9,7 +9,10 @@
 import { fireEvent, render, screen } from '@testing-library/react-native';
 
 import type { Chore } from '@/data/api/chores';
+import { civilDate } from '@/core/civil/date';
+import { inkColor } from '@/design/inks';
 import { ThemeProvider } from '@/design/theme';
+import { MIN_TARGET } from '@/design/tokens';
 import { buildRows, ChoresTable } from './ChoresTable';
 
 jest.mock('expo-router', () => ({ useRouter: () => ({ push: jest.fn() }) }));
@@ -30,35 +33,62 @@ const chore = (id: string, title: string, over: Partial<Chore> = {}): Chore =>
     ...over,
   }) as unknown as Chore;
 
+let mockDone: Record<string, string> = {};
+
 const rowsFor = (chores: readonly Chore[]) =>
   buildRows(
     chores,
     (id) => (id === null ? null : `Category ${id}`),
     (id) => (id === 'emily' ? 'Emily' : 'Jake'),
-    // A real ink, so the stripe is observable. Passing `() => null` here left
-    // every row's ink null in every test, so the stripe was wholly uncovered.
-    (id) => (id === 'emily' ? '#D42B85' : '#2B4ACB'),
+    /*
+     * Through `inkColor`, exactly as the screen does it.
+     *
+     * The first version hard-coded two hexes here. That made the stripe
+     * observable — the version before passed `() => null` and covered nothing
+     * — but it also shaped the harness unlike the only real caller, which was
+     * handing over `member.accent`: an ink *name*. So the stripe test was
+     * green against a value the app never produced, while Emily's row was
+     * drawing CSS `pink` and Jake's rows were dropping the declaration
+     * entirely. The conversion is the thing under test, so it belongs here.
+     */
+    (id) => inkColor(id === 'emily' ? 'pink' : 'blue', false),
+    (c) => {
+      const on = mockDone[c.id];
+      return on === undefined ? null : civilDate(on);
+    },
   );
 
 function show(
   chores: readonly Chore[],
   onArchive = jest.fn(),
-  extra: { showArchived?: boolean; failed?: readonly string[] } = {},
+  extra: {
+    showArchived?: boolean;
+    failed?: readonly string[];
+    busy?: boolean;
+    onToggleDone?: jest.Mock;
+    onNew?: jest.Mock;
+  } = {},
 ) {
-  render(
+  const rendered = render(
     <ThemeProvider>
       <ChoresTable
         rows={rowsFor(chores)}
         onArchive={onArchive}
-        busy={false}
+        onToggleDone={extra.onToggleDone ?? jest.fn()}
+        onNew={extra.onNew ?? jest.fn()}
+        busy={extra.busy ?? false}
         showArchived={extra.showArchived ?? false}
         onShowArchived={jest.fn()}
         failed={extra.failed ?? []}
       />
     </ThemeProvider>,
   );
-  return onArchive;
+  return Object.assign(onArchive, { rerenderWith: rendered.rerender });
 }
+
+beforeEach(() => {
+  mockDone = {};
+});
 
 /**
  * The chore titles as rendered, top to bottom.
@@ -160,8 +190,31 @@ describe('what the row shows at a glance', () => {
     // `style` is a function on a Pressable, so the resolved value arrives as
     // an array of one object rather than the object itself.
     expect(styleOf('Open Brush Witch')).toEqual(
-      expect.objectContaining({ borderLeftColor: '#D42B85', borderLeftWidth: 3 }),
+      expect.objectContaining({ borderLeftColor: inkColor('pink', false), borderLeftWidth: 3 }),
     );
+  });
+
+  it('is handed a colour rather than the name of one', () => {
+    /*
+     * The defect the fixture used to hide. `member.accent` is an `InkName`,
+     * and the screen passed it through raw: 'pink' is a CSS keyword that
+     * renders #FFC0CB instead of the curated #C2185B, and 'ochre', 'rust' and
+     * 'slate' are not colours at all, so the browser dropped the declaration
+     * and the stripe fell back to `currentColor`.
+     *
+     * Asserting the *shape* rather than one hex, because that is the thing
+     * that was wrong: a bare ink name reaching `borderLeftColor` has to fail
+     * here whichever ink it is.
+     */
+    show([
+      chore('a', 'Brush Witch', {
+        assignment: { kind: 'fixed', memberId: 'emily' },
+      } as Partial<Chore>),
+    ]);
+
+    const stripe: unknown = styleOf('Open Brush Witch')?.borderLeftColor;
+    expect(typeof stripe).toBe('string');
+    expect(stripe).toMatch(/^#[0-9a-f]{6}$/i);
   });
 
   it('leaves a shared chore unstriped', () => {
@@ -290,6 +343,202 @@ describe('acting on several at once', () => {
 
     fireEvent.changeText(screen.getByLabelText('Search chores'), '');
     expect(screen.getByText('1 selected')).toBeTruthy();
+  });
+
+  it('deselect-all leaves the selections the search has hidden', () => {
+    /*
+     * The mirror of select-all, and it was not symmetric: the select arm
+     * unioned only the visible ids while the deselect arm replaced the whole
+     * set. So selecting a chore, searching past it, then clearing the visible
+     * rows silently dropped it too — and the count after clearing the search
+     * read 0 where the documented rule says 1.
+     */
+    show([chore('a', 'Clean Kitchen'), chore('b', 'Walk the dog')]);
+
+    fireEvent.press(screen.getByLabelText('Select Walk the dog'));
+    fireEvent.changeText(screen.getByLabelText('Search chores'), 'kitchen');
+    fireEvent.press(screen.getByLabelText('Select all'));
+    // One, not two: the count is of what is actionable, which is what is on
+    // screen. 'Walk the dog' is selected and hidden.
+    expect(screen.getByText('1 selected')).toBeTruthy();
+
+    fireEvent.press(screen.getByLabelText('Deselect all'));
+    fireEvent.changeText(screen.getByLabelText('Search chores'), '');
+
+    // 'Walk the dog' was never on screen for the deselect, so it stands.
+    expect(screen.getByText('1 selected')).toBeTruthy();
+  });
+
+  it('archives a mixed selection rather than silently restoring it', () => {
+    /*
+     * `anyArchived` drove both the label and the argument, so one archived
+     * row caught in a selection of active ones flipped the whole action to
+     * Restore: the one got un-archived, the rest were no-opped, and the
+     * selection cleared with nothing to show what happened. Archived rows are
+     * dimmed and carry no badge, so catching one is easy.
+     */
+    const onArchive = show(
+      [chore('a', 'Alpha'), chore('b', 'Bravo', { archived: true })],
+      jest.fn(),
+      { showArchived: true },
+    );
+
+    fireEvent.press(screen.getByLabelText('Select all'));
+
+    expect(screen.getByText('Archive')).toBeTruthy();
+    expect(screen.queryByText('Restore')).toBeNull();
+
+    fireEvent.press(screen.getByText('Archive'));
+    expect(onArchive.mock.calls[0]?.[1]).toBe(true);
+  });
+
+  it('says what it is doing while the writes land, instead of going quiet', () => {
+    /*
+     * `disabled={busy}` was unreachable: the selection is cleared in the same
+     * handler, so `actionable.length` was 0 on the next render and the whole
+     * bar unmounted before `busy` could be observed. 286 writes take several
+     * seconds, during which the selection vanished and nothing else changed.
+     */
+    const onArchive = show([chore('a', 'Alpha'), chore('b', 'Bravo')]);
+
+    fireEvent.press(screen.getByLabelText('Select all'));
+    fireEvent.press(screen.getByText('Archive'));
+
+    onArchive.rerenderWith(
+      <ThemeProvider>
+        <ChoresTable
+          rows={rowsFor([chore('a', 'Alpha'), chore('b', 'Bravo')])}
+          onArchive={onArchive}
+          onToggleDone={jest.fn()}
+          onNew={jest.fn()}
+          busy
+          showArchived={false}
+          onShowArchived={jest.fn()}
+          failed={[]}
+        />
+      </ThemeProvider>,
+    );
+
+    expect(screen.getByText('Writing 2\u2026')).toBeTruthy();
+    // And nothing to press twice while it is in flight.
+    expect(screen.queryByText('Archive')).toBeNull();
+    expect(screen.queryByText('Clear')).toBeNull();
+  });
+});
+
+describe('ticking a Someday chore off', () => {
+  /*
+   * Missing entirely on a laptop for one review round, which meant an
+   * unscheduled chore created on the web could never be completed anywhere:
+   * Someday chores produce no occurrences, so Today has nothing to tick, and
+   * the editor has no checkbox. Created and permanently outstanding.
+   */
+  const someday = (id: string, title: string) =>
+    chore(id, title, { schedule: { rule: { kind: 'unscheduled' } } } as Partial<Chore>);
+
+  it('offers a tick on an unscheduled chore', () => {
+    const onToggleDone = jest.fn();
+    show([someday('a', 'Fix the gate')], jest.fn(), { onToggleDone });
+
+    fireEvent.press(screen.getByLabelText('Mark Fix the gate done'));
+
+    expect(onToggleDone.mock.calls[0]?.[0].chore.id).toBe('a');
+    expect(onToggleDone.mock.calls[0]?.[1]).toBe(true);
+  });
+
+  it('offers to put it back once it is done', () => {
+    const onToggleDone = jest.fn();
+    mockDone = { a: '2026-03-15' };
+    show([someday('a', 'Fix the gate')], jest.fn(), { onToggleDone });
+
+    fireEvent.press(screen.getByLabelText('Mark Fix the gate not done'));
+
+    expect(onToggleDone.mock.calls[0]?.[1]).toBe(false);
+  });
+
+  it('offers no tick on a repeating chore', () => {
+    // A daily chore is ticked off on Today, on the day it is due. A checkbox
+    // here would be ambiguous about which occurrence it meant.
+    show([chore('a', 'Bins')]);
+
+    expect(screen.queryByLabelText('Mark Bins done')).toBeNull();
+  });
+});
+
+describe('the hit areas, on a surface that is not necessarily a mouse', () => {
+  /*
+   * `tapTargets.test.ts` is the standing guard and says plainly what it cannot
+   * see: a control sized by padding alone, or by nothing. Both of those were
+   * in this file — the bulk Archive and Clear controls wrapped bare `Text`
+   * with no padding at all, at roughly 18pt, and the sort headers were 11pt
+   * uppercase labels at roughly 14. The guard was silent because it scans
+   * `minHeight` literals and neither control wrote one.
+   *
+   * These read the resolved style off the rendered control instead, which is
+   * the only way to check a control the source scan is blind to. "Web" is not
+   * "has a mouse": an iPad in Safari reports `Platform.OS === 'web'` at 1024pt
+   * landscape, so every one of these is reachable with a thumb.
+   */
+  const floorOf = (label: string): number => {
+    const style = styleOf(label);
+    const min = style.minHeight ?? style.height;
+    return typeof min === 'number' ? min : 0;
+  };
+
+  it.each([
+    'New chore',
+    'Show archived chores',
+    'Sort by Chore',
+    'Sort by Category',
+    'Sort by Who',
+    'Sort by Schedule',
+    'Select all',
+    'Select Bins',
+  ])('%s is at least MIN_TARGET tall', (label) => {
+    show([chore('a', 'Bins')]);
+
+    expect(floorOf(label)).toBeGreaterThanOrEqual(MIN_TARGET);
+  });
+
+  it('the bulk controls are too, once there is a selection', () => {
+    show([chore('a', 'Bins')]);
+    fireEvent.press(screen.getByLabelText('Select Bins'));
+
+    expect(floorOf('Archive selected')).toBeGreaterThanOrEqual(MIN_TARGET);
+    expect(floorOf('Clear selection')).toBeGreaterThanOrEqual(MIN_TARGET);
+  });
+
+  it('so is the Someday tick', () => {
+    show([
+      chore('a', 'Fix the gate', { schedule: { rule: { kind: 'unscheduled' } } } as Partial<Chore>),
+    ]);
+
+    expect(floorOf('Mark Fix the gate done')).toBeGreaterThanOrEqual(MIN_TARGET);
+  });
+
+  it('actually reads a height, rather than passing on a missing one', () => {
+    // The positive control. `floorOf` returns 0 for a control with no floor,
+    // so a label that does not resolve, or a style that stops carrying the
+    // number, has to fail rather than quietly reading as fine.
+    show([chore('a', 'Bins')]);
+
+    expect(floorOf('Open Bins')).toBe(0);
+  });
+});
+
+describe('adding the forty-sixth chore', () => {
+  it('offers a way to start one', () => {
+    /*
+     * `AddChoreButton` sits below the desktop early return, so the screen
+     * whose entire purpose is managing the library offered no way to add to
+     * it — `/chore/new` was reachable only from Today or by typing the URL.
+     */
+    const onNew = jest.fn();
+    show([chore('a', 'Bins')], jest.fn(), { onNew });
+
+    fireEvent.press(screen.getByLabelText('New chore'));
+
+    expect(onNew).toHaveBeenCalled();
   });
 });
 

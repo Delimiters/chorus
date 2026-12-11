@@ -82,6 +82,16 @@ export function sortChores<T extends SortableChore>(
     // Title breaks every tie, so sorting by category gives alphabetical runs
     // within each category rather than whatever order the rows arrived in.
     if (primary !== 0) return primary * direction;
-    return by === 'title' ? 0 : compareText(a.title, b.title);
+    /*
+     * Unconditionally, with no special case for a title sort.
+     *
+     * There was one — `by === 'title' ? 0 : …` — and it was a branch that
+     * could not be observed: when `by` is 'title', `left` and `right` *are*
+     * the titles, so reaching here means they already compared equal and the
+     * tie-break returns 0 anyway. Mutation testing found it, by removing the
+     * branch and staying green. A branch no test can distinguish is a branch
+     * that reads like coverage without being any.
+     */
+    return compareText(a.title, b.title);
   });
 }

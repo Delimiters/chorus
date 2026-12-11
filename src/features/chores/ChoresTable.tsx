@@ -20,10 +20,11 @@
  */
 
 import { useRouter } from 'expo-router';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 
 import type { Chore } from '@/data/api/chores';
+import type { CivilDate } from '@/core/civil/types';
 import { matchesSearch } from '@/core/chore/search';
 import { sortChores, type ChoreSort } from '@/core/chore/sortChores';
 import { describeSchedule } from '@/core/recurrence/describe';
@@ -37,14 +38,37 @@ export interface ChoreRowModel {
   readonly whoName: string | null;
   readonly scheduleText: string;
   readonly title: string;
+  /**
+   * The owner's ink as a **colour**, already resolved for the current theme.
+   *
+   * Named for what it is because it was not: the first version was handed
+   * `member.accent`, which is an `InkName` — 'pink', 'ochre', 'slate'. Two of
+   * those happen to be CSS colour keywords and render as the wrong colour
+   * (`pink` is #FFC0CB, not the curated #C2185B); the rest are not colours at
+   * all, so the browser dropped the declaration. The test fixture passed
+   * hexes, so the stripe test was green against a value the app never
+   * produced.
+   */
   readonly ink: string | null;
+  /**
+   * Whether this chore can be ticked off from this screen.
+   *
+   * Only Someday chores can. A repeating chore is completed on Today, on the
+   * day it is due, and a checkbox here would be ambiguous about which
+   * occurrence it meant — the same rule the phone list follows.
+   */
+  readonly tickable: boolean;
+  /** When it was ticked off, if it was. */
+  readonly doneOn: CivilDate | null;
 }
 
 export function buildRows(
   chores: readonly Chore[],
   categoryName: (id: string | null) => string | null,
   memberName: (id: string) => string | null,
-  memberInk: (id: string) => string | null,
+  /** Must return a colour, not an ink name. See `ChoreRowModel.ink`. */
+  memberInkColor: (id: string) => string | null,
+  completedOn: (chore: Chore) => CivilDate | null,
 ): readonly ChoreRowModel[] {
   return chores.map((chore) => {
     const fixed = chore.assignment.kind === 'fixed' ? chore.assignment.memberId : null;
@@ -59,7 +83,9 @@ export function buildRows(
        */
       whoName: fixed === null ? null : memberName(fixed),
       scheduleText: describeSchedule(chore.schedule),
-      ink: fixed === null ? null : memberInk(fixed),
+      ink: fixed === null ? null : memberInkColor(fixed),
+      tickable: chore.schedule.rule.kind === 'unscheduled',
+      doneOn: completedOn(chore),
     };
   });
 }
@@ -73,6 +99,12 @@ export function buildRows(
  * failure this project has a standing rule about, and `MIN_TARGET` is that
  * rule. The box stays 18 — it is the hit area that grows.
  */
+const BULK_CONTROL = {
+  minHeight: MIN_TARGET,
+  justifyContent: 'center',
+  paddingHorizontal: space.sm,
+} as const;
+
 const TARGET = {
   width: MIN_TARGET,
   height: MIN_TARGET,
@@ -91,6 +123,8 @@ const COLUMNS: readonly { key: ChoreSort; label: string; flex: number }[] = [
 export function ChoresTable({
   rows,
   onArchive,
+  onToggleDone,
+  onNew,
   busy,
   showArchived,
   onShowArchived,
@@ -98,6 +132,25 @@ export function ChoresTable({
 }: {
   rows: readonly ChoreRowModel[];
   onArchive: (chores: readonly ChoreRowModel[], archived: boolean) => void;
+  /**
+   * Tick a Someday chore off, or put it back.
+   *
+   * On a laptop this was missing entirely for one review round, which meant an
+   * unscheduled chore could be created on the web and then never completed
+   * anywhere: Someday chores produce no occurrences, so Today cannot offer it
+   * either, and the editor has no checkbox. Created and permanently
+   * outstanding is not a state the app should be able to reach.
+   */
+  onToggleDone: (row: ChoreRowModel, done: boolean) => void;
+  /**
+   * Start a new chore.
+   *
+   * `AddChoreButton` sits below the desktop early return, so the screen whose
+   * whole purpose is managing a library of forty-five offered no way to add
+   * the forty-sixth. `/chore/new` was reachable only from Today or by typing
+   * the URL.
+   */
+  onNew: () => void;
   busy: boolean;
   /** Whether archived chores are in `rows` at all. */
   showArchived: boolean;
@@ -111,6 +164,21 @@ export function ChoresTable({
   const [sort, setSort] = useState<ChoreSort>('title');
   const [descending, setDescending] = useState(false);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  /*
+   * How many chores the last bulk action was given.
+   *
+   * Kept because the selection is cleared the moment the action fires, which
+   * made `disabled={busy}` unreachable dead code: `actionable.length` is 0 on
+   * the very next render, so the whole bar unmounted before `busy` could be
+   * observed. 286 writes take a handful of seconds at four at a time, and for
+   * those seconds there was no spinner, no disabled control and no count —
+   * the selection just vanished and nothing appeared to happen.
+   */
+  const [inFlight, setInFlight] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!busy) setInFlight(null);
+  }, [busy]);
 
   const visible = useMemo(() => {
     const found = rows.filter((r) =>
@@ -138,7 +206,22 @@ export function ChoresTable({
   const allVisibleSelected = visibleIds.length > 0 && visibleIds.every((id) => selected.has(id));
   /** Only ever acts on what is on screen — see the note on `selected`. */
   const actionable = visible.filter((r) => selected.has(r.chore.id));
-  const anyArchived = actionable.some((r) => r.chore.archived);
+  /*
+   * `every`, not `some`.
+   *
+   * This drives the label *and* the argument, so with `some` a single archived
+   * row in a mixed selection flipped the button to Restore and the action to
+   * un-archive: select nine active chores with "Show archived" on, catch one
+   * already-archived row among them, and pressing it un-archived the one and
+   * no-opped the nine. The selection then cleared, so the only clue was that
+   * the label had read Restore. Archived rows are dimmed and carry no badge,
+   * which makes catching one easy.
+   *
+   * Restore is now offered only when *everything* selected is archived.
+   * Anything else archives, and archiving something already archived is a
+   * no-op rather than a surprise.
+   */
+  const allArchived = actionable.length > 0 && actionable.every((r) => r.chore.archived);
 
   const headerCell = (col: (typeof COLUMNS)[number]) => {
     const active = sort === col.key;
@@ -154,7 +237,14 @@ export function ChoresTable({
             setDescending(false);
           }
         }}
-        style={{ flex: col.flex, flexDirection: 'row', alignItems: 'center', gap: 4 }}
+        style={{
+          flex: col.flex,
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: 4,
+          // 11pt of uppercase label is a ~14pt target without this.
+          minHeight: MIN_TARGET,
+        }}
       >
         <Text style={{ ...type.label, color: active ? colors.text : colors.textFaint }}>
           {col.label}
@@ -195,6 +285,20 @@ export function ChoresTable({
             ? `${String(rows.length)} chores`
             : `${String(visible.length)} of ${String(rows.length)}`}
         </Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="New chore"
+          onPress={onNew}
+          style={{
+            minHeight: MIN_TARGET,
+            justifyContent: 'center',
+            paddingHorizontal: space.md,
+            borderRadius: radius.md,
+            backgroundColor: colors.overprint,
+          }}
+        >
+          <Text style={{ ...type.bodyStrong, color: colors.surface }}>New chore</Text>
+        </Pressable>
         {/*
           The archived filter belongs here, not only on the phone screen.
           It lived below the desktop early return for one review round, which
@@ -208,7 +312,11 @@ export function ChoresTable({
           accessibilityState={{ checked: showArchived }}
           accessibilityLabel={showArchived ? 'Hide archived chores' : 'Show archived chores'}
           onPress={() => onShowArchived(!showArchived)}
-          style={{ paddingHorizontal: space.sm, paddingVertical: space.sm }}
+          style={{
+            paddingHorizontal: space.sm,
+            minHeight: MIN_TARGET,
+            justifyContent: 'center',
+          }}
         >
           <Text style={{ ...type.small, color: showArchived ? colors.text : colors.textMuted }}>
             {showArchived ? 'Hide archived' : 'Show archived'}
@@ -241,7 +349,7 @@ export function ChoresTable({
         </View>
       ) : null}
 
-      {actionable.length > 0 ? (
+      {actionable.length > 0 || inFlight !== null ? (
         <View
           style={{
             flexDirection: 'row',
@@ -254,23 +362,36 @@ export function ChoresTable({
           }}
         >
           <Text style={{ ...type.bodyStrong, color: colors.text, flex: 1 }}>
-            {actionable.length} selected
+            {busy && inFlight !== null
+              ? `Writing ${String(inFlight)}…`
+              : `${String(actionable.length)} selected`}
           </Text>
-          <Pressable
-            accessibilityRole="button"
-            disabled={busy}
-            onPress={() => {
-              onArchive(actionable, !anyArchived);
-              setSelected(new Set());
-            }}
-          >
-            <Text style={{ ...type.bodyStrong, color: colors.text }}>
-              {anyArchived ? 'Restore' : 'Archive'}
-            </Text>
-          </Pressable>
-          <Pressable accessibilityRole="button" onPress={() => setSelected(new Set())}>
-            <Text style={{ ...type.body, color: colors.textMuted }}>Clear</Text>
-          </Pressable>
+          {busy ? null : (
+            <>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={allArchived ? 'Restore selected' : 'Archive selected'}
+                onPress={() => {
+                  setInFlight(actionable.length);
+                  onArchive(actionable, !allArchived);
+                  setSelected(new Set());
+                }}
+                style={BULK_CONTROL}
+              >
+                <Text style={{ ...type.bodyStrong, color: colors.text }}>
+                  {allArchived ? 'Restore' : 'Archive'}
+                </Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Clear selection"
+                onPress={() => setSelected(new Set())}
+                style={BULK_CONTROL}
+              >
+                <Text style={{ ...type.body, color: colors.textMuted }}>Clear</Text>
+              </Pressable>
+            </>
+          )}
         </View>
       ) : null}
 
@@ -289,8 +410,19 @@ export function ChoresTable({
           accessibilityRole="checkbox"
           accessibilityState={{ checked: allVisibleSelected }}
           accessibilityLabel={allVisibleSelected ? 'Deselect all' : 'Select all'}
+          /*
+           * Symmetric with select-all: both arms touch only what is on screen.
+           * The deselect arm used to replace the whole set, so selecting a
+           * chore, searching past it, then deselecting the visible rows
+           * silently dropped it too — breaking the one invariant the comment
+           * on `selected` and three tests spend their time establishing.
+           */
           onPress={() =>
-            setSelected(allVisibleSelected ? new Set() : new Set([...selected, ...visibleIds]))
+            setSelected(
+              allVisibleSelected
+                ? new Set([...selected].filter((id) => !visibleIds.includes(id)))
+                : new Set([...selected, ...visibleIds]),
+            )
           }
           style={TARGET}
         >
@@ -395,12 +527,63 @@ export function ChoresTable({
               >
                 {row.whoName ?? 'Anyone'}
               </Text>
-              <Text
-                numberOfLines={1}
-                style={{ ...type.small, flex: COLUMNS[3]?.flex ?? 2.6, color: colors.textMuted }}
-              >
-                {row.scheduleText}
-              </Text>
+              {/*
+                The Schedule cell carries the tick for a Someday chore.
+                
+                Rather than a fifth column, because a trailing 44pt control
+                plus its gap is 56pt off every row's text at every width — and
+                `DESKTOP_MIN` is derived from that chrome, so a new column
+                raises the breakpoint for all of it. A Someday chore has no
+                schedule to describe, so the cell is free: it reads "Someday"
+                until it is ticked and "Done 3 Dec" after, which is exactly
+                what the phone row does in the same place.
+              */}
+              {row.tickable ? (
+                <Pressable
+                  accessibilityRole="checkbox"
+                  accessibilityState={{ checked: row.doneOn !== null }}
+                  accessibilityLabel={
+                    row.doneOn === null ? `Mark ${row.title} done` : `Mark ${row.title} not done`
+                  }
+                  onPress={() => onToggleDone(row, row.doneOn === null)}
+                  style={{
+                    flex: COLUMNS[3]?.flex ?? 2.6,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: space.sm,
+                    minHeight: MIN_TARGET,
+                  }}
+                >
+                  <View
+                    style={{
+                      width: 18,
+                      height: 18,
+                      borderRadius: radius.sm,
+                      borderWidth: 1.5,
+                      borderColor: row.doneOn === null ? colors.rule : colors.text,
+                      backgroundColor: row.doneOn === null ? 'transparent' : colors.text,
+                    }}
+                  />
+                  <Text
+                    numberOfLines={1}
+                    style={{
+                      ...type.small,
+                      flex: 1,
+                      color: colors.textMuted,
+                      ...(row.doneOn === null ? {} : { textDecorationLine: 'line-through' }),
+                    }}
+                  >
+                    {row.doneOn === null ? row.scheduleText : `Done ${row.doneOn}`}
+                  </Text>
+                </Pressable>
+              ) : (
+                <Text
+                  numberOfLines={1}
+                  style={{ ...type.small, flex: COLUMNS[3]?.flex ?? 2.6, color: colors.textMuted }}
+                >
+                  {row.scheduleText}
+                </Text>
+              )}
             </Pressable>
           );
         })}

@@ -60,4 +60,53 @@ describe('ordering the chore library', () => {
     expect(sortChores(rows, 'who').map((c) => c.title)).toEqual(['B', 'A']);
     expect(sortChores(rows, 'schedule').map((c) => c.title)).toEqual(['B', 'A']);
   });
+
+  it('orders two rows that both lack the value by title', () => {
+    /*
+     * The ordinary case, and it had no test: the blanks test uses exactly one
+     * null row, so the `left === right` arm — two uncategorised chores sorted
+     * by Category, which is most of a young library — was never taken. It left
+     * `src/core/chore/` at 92.5% branches against a 95% gate, so the coverage
+     * job was red on merge while `verify`, lint, tsc and both jest projects
+     * were green.
+     */
+    const rows = [chore('Vacuum', null), chore('Bins', null), chore('Dishes', null)];
+
+    expect(sortChores(rows, 'category').map((c) => c.title)).toEqual(['Bins', 'Dishes', 'Vacuum']);
+  });
+
+  it('keeps blanks in title order when the sort is reversed', () => {
+    // The `-1` arm of the same branch, and the reason blanks are settled
+    // before the direction is applied: alphabetical among themselves, still
+    // last overall.
+    const rows = [chore('Vacuum', null), chore('Bins', null), chore('Admin', 'Admin')];
+
+    expect(sortChores(rows, 'category', true).map((c) => c.title)).toEqual([
+      'Admin',
+      'Bins',
+      'Vacuum',
+    ]);
+
+    // Both arms of the blank comparison: with the valued row first, the
+    // comparator is asked the same question the other way round.
+    const flipped = [chore('Admin', 'Admin'), chore('Vacuum', null), chore('Bins', null)];
+    expect(sortChores(flipped, 'category', true).map((c) => c.title)).toEqual([
+      'Admin',
+      'Bins',
+      'Vacuum',
+    ]);
+  });
+
+  it('leaves two equal titles alone rather than tie-breaking on themselves', () => {
+    /*
+     * `by === 'title' ? 0` — the arm that stops the comparator recursing into
+     * the same comparison. Two titles equal under `{ sensitivity: 'base' }`
+     * are a genuine tie, and the sort has to be stable through it rather than
+     * reordering by something it has already compared.
+     */
+    const rows = [chore('Dishes', 'Z'), chore('dishes', 'A')];
+
+    // Equal keys, so input order stands: `Array.sort` is stable.
+    expect(sortChores(rows, 'title').map((c) => c.categoryName)).toEqual(['Z', 'A']);
+  });
 });

@@ -59,6 +59,13 @@ export function ChoresScreen() {
   const desktop = useIsDesktop();
   const archiveMany = useArchiveChores();
 
+  /** When each one-off chore was ticked off, if it was. */
+  const doneByChore = useMemo(() => {
+    const map = new Map<string, CivilDate>();
+    for (const c of oneOffDone.data ?? []) map.set(c.choreId, c.completedOn);
+    return map;
+  }, [oneOffDone.data]);
+
   /** Foreign keys resolved to names once, for the desktop table. */
   const desktopRows = useMemo(
     () =>
@@ -66,17 +73,24 @@ export function ChoresScreen() {
         query.data?.chores ?? [],
         (id) => (id === null ? null : (categories.find((c) => c.id === id)?.name ?? null)),
         (id) => members.data?.find((m) => m.userId === id)?.displayName ?? null,
-        (id) => members.data?.find((m) => m.userId === id)?.accent ?? null,
+        /*
+         * A colour, not an ink name.
+         *
+         * `accent` is an `InkName` — 'blue', 'pink', 'ochre' — and this passed
+         * it through raw for one review round, straight into
+         * `borderLeftColor`. 'pink' is a CSS keyword and rendered #FFC0CB
+         * instead of the curated #C2185B; 'ochre', 'rust' and 'slate' are not
+         * colours at all, so the browser dropped the declaration. The phone
+         * list three hundred lines below has always called `inkColor`.
+         */
+        (id) => {
+          const accent = members.data?.find((m) => m.userId === id)?.accent ?? null;
+          return accent === null ? null : inkColor(accent, isDark);
+        },
+        (chore) => doneByChore.get(chore.id) ?? null,
       ),
-    [query.data, categories, members.data],
+    [query.data, categories, members.data, isDark, doneByChore],
   );
-
-  /** When each one-off chore was ticked off, if it was. */
-  const doneByChore = useMemo(() => {
-    const map = new Map<string, CivilDate>();
-    for (const c of oneOffDone.data ?? []) map.set(c.choreId, c.completedOn);
-    return map;
-  }, [oneOffDone.data]);
 
   const inkFor = (chore: Chore): string | null => {
     // Only a fixed assignment has a single owner. Rotating and fan-out chores
@@ -301,6 +315,16 @@ export function ChoresScreen() {
             showArchived={showArchived}
             onShowArchived={setShowArchived}
             failed={archiveMany.data?.failed ?? []}
+            onNew={() => router.push('/chore/new')}
+            /*
+             * The same mutation the phone list ticks Someday chores off with.
+             * Without it a Someday chore created on a laptop could not be
+             * completed anywhere: it produces no occurrences, so Today has
+             * nothing to tick, and the editor has no checkbox.
+             */
+            onToggleDone={(row, done) => {
+              toggleSomeday.mutate({ choreId: row.chore.id, done, today });
+            }}
             onArchive={(chores, archived) => {
               /*
                * One mutation for the batch, not one per chore.

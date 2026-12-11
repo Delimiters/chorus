@@ -1,6 +1,43 @@
-import { Platform } from 'react-native';
+import { renderHook } from '@testing-library/react-native';
 
-import { CONTENT_MIN, DESKTOP_MIN, isDesktop, RAIL_WIDTH } from './breakpoints';
+import { MIN_TARGET, space } from './tokens';
+
+import {
+  COLUMNS_MIN,
+  CONTENT_MAX,
+  CONTENT_MIN,
+  DESKTOP_MIN,
+  isDesktop,
+  isWeb,
+  RAIL_WIDTH,
+  SCHEDULE_MIN,
+  TABLE_CHROME,
+  useIsDesktop,
+  useIsWeb,
+} from './breakpoints';
+
+/*
+ * What the mocked `react-native` reports. `var` rather than `const`, because
+ * `jest.mock` is hoisted above the imports and the factory below closes over
+ * this binding — a `const` would be in its temporal dead zone.
+ */
+// eslint-disable-next-line no-var
+var env = { os: 'ios', width: 390, height: 844 };
+
+jest.mock('react-native', () => {
+  const actual = jest.requireActual<typeof import('react-native')>('react-native');
+  const platform = Object.create(actual.Platform as object) as object;
+  Object.defineProperty(platform, 'OS', { get: () => env.os });
+  return new Proxy(actual, {
+    get(target, prop, receiver) {
+      if (prop === 'Platform') return platform;
+      if (prop === 'useWindowDimensions') {
+        return () => ({ width: env.width, height: env.height, scale: 2, fontScale: 1 });
+      }
+      return Reflect.get(target, prop, receiver) as unknown;
+    },
+  });
+});
 
 describe('where the layout stops being a phone', () => {
   it('is the rail plus a readable column, derived rather than guessed', () => {
@@ -13,8 +50,42 @@ describe('where the layout stops being a phone', () => {
     expect(DESKTOP_MIN).toBe(RAIL_WIDTH + CONTENT_MIN);
   });
 
+  it('counts the chrome between the window edge and the first column', () => {
+    /*
+     * The second version got the arithmetic right and still left the columns
+     * short, because `CONTENT_MIN` described the width of the window beside
+     * the rail rather than the width available to the text. At the old 960 the
+     * Schedule column came out at ~148pt against the ~176 its longest string
+     * needs, so the one column the comment named as load-bearing ellipsised
+     * at the breakpoint and for 150pt above it.
+     */
+    expect(CONTENT_MIN).toBe(COLUMNS_MIN + TABLE_CHROME);
+    expect(TABLE_CHROME).toBeGreaterThan(0);
+  });
+
+  it('derives the chrome from the tokens the components actually use', () => {
+    /*
+     * Not a copy of the number. Raising `space.lg` or `MIN_TARGET` has to move
+     * the breakpoint, or the columns silently get squeezed again — which is
+     * exactly how this was wrong twice.
+     */
+    expect(TABLE_CHROME).toBe(2 * space.lg + 2 * space.md + 3 + MIN_TARGET + 4 * space.md);
+  });
+
+  it('leaves the Schedule column room for its longest string', () => {
+    // Schedule carries 2.6 of the row's 10 flex units.
+    const scheduleAtBreakpoint = (DESKTOP_MIN - RAIL_WIDTH - TABLE_CHROME) * (2.6 / 10);
+    expect(scheduleAtBreakpoint).toBeGreaterThanOrEqual(SCHEDULE_MIN);
+  });
+
   it('leaves the content column at least as wide as it claims to need', () => {
     expect(DESKTOP_MIN - RAIL_WIDTH).toBeGreaterThanOrEqual(CONTENT_MIN);
+  });
+
+  it('does not cap the column below the width it requires', () => {
+    // A `CONTENT_MAX` under `CONTENT_MIN` would mean the breakpoint let the
+    // desktop layout in and then clamped it narrower than the columns need.
+    expect(CONTENT_MAX).toBeGreaterThanOrEqual(CONTENT_MIN);
   });
 
   it('is not a device width', () => {
@@ -55,10 +126,74 @@ describe('the guard that keeps all of this off the phones', () => {
     expect(isDesktop('web', DESKTOP_MIN - 1)).toBe(false);
   });
 
-  it('the hook under test is the one the app calls', () => {
-    // The harness must be shaped like the real caller: this suite runs under
-    // jest-expo's native preset, so a test asserting `useIsDesktop()` directly
-    // could only ever observe the false branch.
-    expect(Platform.OS).not.toBe('web');
+  it('separates "is web" from "is wide enough"', () => {
+    // `isWeb` decides the shape of the tree and must not move with the window.
+    expect(isWeb('web')).toBe(true);
+    expect(isWeb('ios')).toBe(false);
+    expect(isWeb('android')).toBe(false);
+  });
+});
+
+/*
+ * The hooks, not just the predicates.
+ *
+ * The previous round of this file tested `isDesktop()` thoroughly and then
+ * asserted `expect(Platform.OS).not.toBe('web')` — which says the hook is
+ * untestable rather than testing it. That left the wiring unverified: reading
+ * `height` instead of `width`, or hard-coding 1440, would keep every test
+ * green while every phone-vs-laptop decision in the app was made on the wrong
+ * number. `AGENTS.md` calls this the `FormScroll` lesson — test the wiring
+ * where the wiring lives.
+ *
+ * Mocked at the module, not with `jest.spyOn`. Spying on the real
+ * `react-native` export object looks like it works — a direct call through the
+ * namespace does return the stub — and `breakpoints.ts` still sees the real
+ * one, because of how the preset compiles the named import. That produced a
+ * test that passed for the wrong reason, which is worse than no test. The
+ * `Proxy` passes everything else through to the real module so that React
+ * Native still renders normally.
+ */
+describe('the hooks the app actually calls', () => {
+  const at = (os: string, width: number, height: number) => {
+    env.os = os;
+    env.width = width;
+    env.height = height;
+  };
+
+  afterEach(() => {
+    at('ios', 390, 844);
+  });
+
+  it('reads the window width, not its height', () => {
+    // A tall, narrow browser window is a phone layout. Swapping the axis would
+    // make it a desktop one, and nothing else in the suite would notice.
+    at('web', 500, 1440);
+    expect(renderHook(() => useIsDesktop()).result.current).toBe(false);
+  });
+
+  it('is desktop on a wide, short window', () => {
+    at('web', 1440, 500);
+    expect(renderHook(() => useIsDesktop()).result.current).toBe(true);
+  });
+
+  it('actually consults the window rather than assuming a size', () => {
+    // Hard-coding a width — which is how this would most plausibly rot — has
+    // to fail. Same platform, two widths, two answers.
+    at('web', DESKTOP_MIN, 900);
+    expect(renderHook(() => useIsDesktop()).result.current).toBe(true);
+    at('web', DESKTOP_MIN - 1, 900);
+    expect(renderHook(() => useIsDesktop()).result.current).toBe(false);
+  });
+
+  it('is false on a phone, however wide it claims to be', () => {
+    at('ios', 1440, 900);
+    expect(renderHook(() => useIsDesktop()).result.current).toBe(false);
+  });
+
+  it('reports web from the platform, at any width', () => {
+    at('web', 320, 480);
+    expect(renderHook(() => useIsWeb()).result.current).toBe(true);
+    at('ios', 320, 480);
+    expect(renderHook(() => useIsWeb()).result.current).toBe(false);
   });
 });

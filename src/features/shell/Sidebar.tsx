@@ -11,28 +11,17 @@
  * *managing* chores, and "All chores" was a button inside a tab, two taps and a
  * scroll from anywhere. On a laptop it is a destination.
  *
- * This renders as the navigator's `tabBar`, so routing is untouched: the same
- * four screens, the same state, the same `jumpTo`. Only the chrome differs.
+ * It began life as the navigator's `tabBar` and is now rendered above the
+ * Stack instead — see the note on `isActive` for why. Routing is untouched
+ * either way: the same screens, the same state. Only the chrome differs.
  */
 
 import { usePathname, useRouter } from 'expo-router';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 
+import { RAIL_WIDTH } from '@/design/breakpoints';
 import { useTheme } from '@/design/theme';
-import { radius, space, type } from '@/design/tokens';
-
-export const SIDEBAR_WIDTH = 240;
-
-/**
- * How wide the content column is allowed to get.
- *
- * 1040 holds a chore's title, its category and its age without the middle
- * opening into dead space, and is close to the 90-ish characters that
- * typography has settled on as the point where the eye starts losing the line.
- * Wider than a prose measure because these are rows with a right-hand edge
- * that has to stay findable, not paragraphs.
- */
-export const CONTENT_MAX = 1040;
+import { MIN_TARGET, radius, space, type } from '@/design/tokens';
 
 /**
  * The four that are tabs on a phone.
@@ -81,6 +70,10 @@ function NavRow({
           flexDirection: 'row',
           alignItems: 'center',
           gap: space.sm,
+          // A rail row is 15pt of text; `space.sm` either side made it 31,
+          // which is under the standing 44 and on a surface an iPad in Safari
+          // reaches (`Platform.OS === 'web'` at 1024pt landscape).
+          minHeight: MIN_TARGET,
           paddingVertical: space.sm,
           paddingHorizontal: space.md,
           borderRadius: radius.md,
@@ -150,23 +143,38 @@ export function Sidebar({ noteBadge }: { noteBadge: string | null }) {
    * is plural and the detail route is singular, so `/chore/abc` does not begin
    * with `/chores` — and for one review round the whole rail simply went dark
    * the moment you opened a chore, on the screen this feature exists for.
+   *
+   * A hand-maintained table has the obvious failure mode, and it had it: the
+   * first version listed notes, chores and categories and left out
+   * `/routine/`, so the rail went dark on the one detail route the test table
+   * also forgot. Every pushed route with a parent now has an owner, and the
+   * test enumerates the route files rather than a list copied from here.
    */
   const OWNS: Record<string, readonly string[]> = {
+    /*
+     * Today owns routines. They are not a destination of their own — they
+     * live behind a segmented control on Today — so `/routine/abc` is
+     * somewhere you can only have arrived from there.
+     */
+    '/': ['/routine/'],
     '/notes': ['/note/'],
     '/chores': ['/chore/'],
     '/categories': ['/category/'],
   };
 
   const isActive = (href: string): boolean => {
+    // Owned detail routes first, so `/` can own one too — it could not when
+    // the `/` case returned early.
+    if (OWNS[href]?.some((prefix) => pathname.startsWith(prefix)) === true) return true;
+    // The tab group's index answers to two names.
     if (href === '/') return pathname === '/' || pathname === '/index';
-    if (pathname === href) return true;
-    return (OWNS[href] ?? []).some((prefix) => pathname.startsWith(prefix));
+    return pathname === href;
   };
 
   return (
     <View
       style={{
-        width: SIDEBAR_WIDTH,
+        width: RAIL_WIDTH,
         backgroundColor: colors.paper,
         borderRightWidth: 1,
         borderRightColor: colors.rule,

@@ -303,6 +303,36 @@ struct ChorusWidgetView: View {
         snapshot.rows.filter { !$0.done || $0.id == entry.holding }
     }
 
+    /*
+     The rows that actually fit, with the held one guaranteed to be among them.
+
+     `prefix` alone was not enough, and the gap only opens on the flow people
+     actually use: tap a row on the widget, then open the app. The app drains
+     the tick, writes the chore, and republishes the snapshot — and
+     `widgetSnapshot` sinks finished rows to the end of the list. So the row
+     under your finger, which `candidates` has just gone to the trouble of
+     keeping, arrives last and falls into "+2 more" while the hold is still
+     running. The undo is gone, which is the entire thing the hold exists for.
+
+     When that happens the held row takes the last visible slot. It costs ten
+     seconds of one outstanding chore's visibility, which is the right way
+     round: the outstanding row comes back on its own, and an accidental tick
+     that cannot be undone is the complaint this started from.
+
+     The "+N more" count is unchanged by the swap — one row in, one row out.
+     */
+    private func windowed(_ rows: [Snapshot.Row], shown: Int) -> [Snapshot.Row] {
+        var visible = Array(rows.prefix(shown))
+        guard let held = entry.holding,
+              !visible.contains(where: { $0.id == held }),
+              let row = rows.first(where: { $0.id == held })
+        else { return visible }
+
+        if visible.isEmpty { return [row] }
+        visible[visible.count - 1] = row
+        return visible
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let snapshot = entry.snapshot {
@@ -332,7 +362,7 @@ struct ChorusWidgetView: View {
                     GeometryReader { geometry in
                         let shown = visibleRows(in: geometry.size.height, total: rows.count)
                         VStack(alignment: .leading, spacing: 6) {
-                            ForEach(rows.prefix(shown)) { row in
+                            ForEach(windowed(rows, shown: shown)) { row in
                                 PlanRow(row: row)
                             }
                             if rows.count > shown {
