@@ -31,6 +31,7 @@
  * day's own order and nothing competes with it.
  */
 
+import { compareCivil } from '../civil/date';
 import { BUCKETS, describeBucket } from '../routines/buckets';
 import { compareRoutineOrder } from '../routines/agenda';
 import type { RoutineOccurrence } from '../routines/project';
@@ -123,7 +124,15 @@ export function routineWidgetSnapshot(
   ink: { readonly light: string; readonly dark: string } | null,
   writtenAt: string,
 ): RoutineWidgetSnapshot {
-  const mine = occurrences.filter((occ) => occ.ownerId === userId && occ.dueOn === day);
+  /*
+   * `compareCivil`, not `===`. Equivalent for well-formed `YYYY-MM-DD` and the
+   * comparator is what the rest of `core` uses — `bucketSections` filters the
+   * same way, and two spellings of "same day" sitting beside each other is how
+   * one of them later gets a subtle difference nobody looks for.
+   */
+  const mine = occurrences.filter(
+    (occ) => occ.ownerId === userId && compareCivil(occ.dueOn, day) === 0,
+  );
 
   const inDayOrder = [...mine].sort(
     (a, b) => bucketRank(a) - bucketRank(b) || compareRoutineOrder(a, b),
