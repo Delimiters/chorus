@@ -167,9 +167,28 @@ Mutation-tested, each confirmed to go red when reverted:
 | a renamed field in the row shape | 1 |
 
 There is **no Swift test harness in this repo**, so everything about the
-extension is pinned by `contract.test.ts` reading the source. That is weak and
-it is the available mechanism: the failure mode on the other side of that file
-is `try? JSONDecoder().decode(…)` returning nil, after which the widget shows
-its "never been told" state for ever with nothing logged in either process.
+extension's *behaviour* is pinned by `contract.test.ts` reading the source. That
+is weak and it is the available mechanism: the failure mode on the other side of
+that file is `try? JSONDecoder().decode(…)` returning nil, after which the
+widget shows its "never been told" state for ever with nothing logged in either
+process.
+
+What did not exist at all, and now does, is a check that the Swift **compiles**:
+
+```bash
+npm run swift:typecheck   # seconds
+```
+
+`scripts/swift-typecheck.sh` runs `swiftc -typecheck` over `targets/plan/*.swift`
+against the iOS SDK at the extension's own deployment target. Before this, the
+only thing that could catch a Swift mistake was a full `xcodebuild` — a
+prebuild, a pod install and about twenty minutes — so in practice they were
+found by building a release. It will not catch anything about the Xcode project,
+the profiles or the asset catalogue (`Color("$paper")` is a runtime lookup), but
+it catches every syntax and type error in the files, which is the class of
+mistake that actually happens when a second widget is written from the first.
+
+Not wired into CI: it needs the iOS SDK, so it needs a macOS runner, and this
+project's CI is Linux.
 
 The layout and the tap targets can only be checked on the phone.
