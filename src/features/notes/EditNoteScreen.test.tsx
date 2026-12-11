@@ -322,14 +322,22 @@ describe('how much a note can hold', () => {
   it('takes a heading as long as every other title', async () => {
     renderScreen();
     fireEvent.press(screen.getByText('Edit'));
-    const title = screen.getByLabelText('Title');
 
-    await userEvent.type(title, 'a'.repeat(NOTE_TITLE_MAX + 10));
+    /*
+     * Seeded to just under the cap, then typed across it. The first version
+     * typed all 210 characters at one event each and took 20-odd seconds
+     * against its own 20000ms timeout, so it failed intermittently by timeout
+     * rather than by assertion.
+     *
+     * `changeText` bypasses `maxLength` and so cannot prove the cap, but it is
+     * fine for getting the field *below* it. The five typed characters are the
+     * behaviour: two accepted, three refused, at the boundary.
+     */
+    fireEvent.changeText(screen.getByLabelText('Title'), 'a'.repeat(NOTE_TITLE_MAX - 2));
+    await userEvent.type(screen.getByLabelText('Title'), 'xxxxx');
 
-    expect((title.props.value as string).length).toBe(NOTE_TITLE_MAX);
-    // `userEvent.type` costs an event per character, so the budget has to scale
-    // with the cap rather than sit at the 5000ms default.
-  }, 20000);
+    expect((screen.getByLabelText('Title').props.value as string).length).toBe(NOTE_TITLE_MAX);
+  });
 
   it('takes a body far longer, which is what a note is', () => {
     /*

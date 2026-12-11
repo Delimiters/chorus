@@ -1,3 +1,4 @@
+import AppIntents
 import SwiftUI
 import WidgetKit
 
@@ -6,6 +7,15 @@ import WidgetKit
 struct PlanEntry: TimelineEntry {
     let date: Date
     let snapshot: Snapshot?
+    /**
+     A finished row to keep showing anyway, because it was just tapped.
+
+     Nil in every entry but the first one after a tap. Two entries come back
+     from `getTimeline` in that case — this one now, and one without it at the
+     moment the hold expires — so the row stays put for ten seconds and then
+     steps aside with no reload spent: WidgetKit pre-renders future entries.
+     */
+    let holding: String?
 }
 
 /// When the widget asks itself what to show.
@@ -20,17 +30,50 @@ struct PlanEntry: TimelineEntry {
 /// resolution of a chore list.
 struct PlanProvider: TimelineProvider {
     func placeholder(in context: Context) -> PlanEntry {
-        PlanEntry(date: Date(), snapshot: nil)
+        PlanEntry(date: Date(), snapshot: nil, holding: nil)
     }
 
     func getSnapshot(in context: Context, completion: @escaping (PlanEntry) -> Void) {
-        completion(PlanEntry(date: Date(), snapshot: Snapshot.load()))
+        completion(PlanEntry(date: Date(), snapshot: Snapshot.load(), holding: nil))
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<PlanEntry>) -> Void) {
-        let entry = PlanEntry(date: Date(), snapshot: Snapshot.load())
-        let next = Calendar.current.date(byAdding: .minute, value: 30, to: Date()) ?? Date()
-        completion(Timeline(entries: [entry], policy: .after(next)))
+        let now = Date()
+        let snapshot = Snapshot.load()
+        let next = Calendar.current.date(byAdding: .minute, value: 30, to: now) ?? now
+
+        /*
+         * Two entries when something was just tapped, one otherwise.
+         *
+         * This is the whole mechanism for "the row steps aside after ten
+         * seconds", and it costs nothing: WidgetKit renders future entries at
+         * their dates without calling back, so the budget of roughly 40–70
+         * reloads a day is untouched. A timer or a short reload interval would
+         * have spent that budget by lunchtime — see the note on this type.
+         *
+         * `holding` is dropped in the second entry rather than the snapshot
+         * being rewritten, so nothing about the day has to change for the row
+         * to leave.
+         */
+        guard let held = RecentTap.current(now: now) else {
+            completion(
+                Timeline(
+                    entries: [PlanEntry(date: now, snapshot: snapshot, holding: nil)],
+                    policy: .after(next)
+                )
+            )
+            return
+        }
+
+        completion(
+            Timeline(
+                entries: [
+                    PlanEntry(date: now, snapshot: snapshot, holding: held.key),
+                    PlanEntry(date: held.until, snapshot: snapshot, holding: nil),
+                ],
+                policy: .after(next)
+            )
+        )
     }
 }
 
@@ -76,50 +119,76 @@ func inkColor(_ light: String?, _ dark: String?, _ scheme: ColorScheme) -> Color
 
 /// One row: the ink stripe, the box, the title.
 ///
-/// **The whole row is the button**, not just the box. Three reasons, in order
-/// of how much they cost to learn:
+/// ## What is tappable, and what that cost to get right
 ///
-/// 1. `MIN_TARGET` is 44 and a 20pt box is less than half that. This is the
-///    project's most repeated failure, and `src/design/tapTargets.test.ts`
-///    cannot see Swift. A mis-tap here is worse than in the app: it completes
-///    the *wrong* chore, with no undo anywhere on the home screen, and an
-///    interval chore's next due date moves.
-/// 2. Padding the box to 44pt instead — the first attempt — took 24pt out of a
-///    small widget's ~130pt content width, cutting the title from about
-///    thirteen characters to eight. Silently, because the title is
-///    `lineLimit(1)`. The row is free; the box is not.
-/// 3. A row that is entirely tappable needs no affordance explaining which
-///    part of it to hit.
+/// **The box ticks. The title opens the app.** Two taps with different
+/// consequences, and the one that changes data is the smaller of them.
 ///
-/// A finished row is not a button at all. It used to be: tapping a filled box
-/// enqueued a key the app then skipped, so the tap did nothing and said
-/// nothing. Worse for a *skipped* row — the projection counts skipped as done,
-/// so the box was filled, and the drain's only guard was against `completed`:
-/// tapping it completed a chore you had deliberately skipped.
+/// It was the whole row for two builds, which fixed one problem and caused a
+/// worse one. Emily, on build 79:
+///
+/// > "on the widget it's too easy to accidentally check a row, and then when
+/// > she tried to uncheck that one she was accidentally checking other things"
+///
+/// Both halves are the same mistake. A 22pt-tall, full-width live target on a
+/// home screen you also swipe and long-press is easy to hit by accident; and
+/// **a finished row was deliberately not a button**, on the reasoning that a
+/// filled box which does nothing is a lie. True in isolation, and together
+/// they left an accidental tick with no way back except tapping at it again,
+/// which hit the rows either side.
+///
+/// So: a finished row is a button too, running `UntickIntent`. Recoverability
+/// first — the app has had an undo toast since Emily's *"i accidentally checked
+/// something off and it disappeared 😭"*, and the home screen needed the same
+/// thing rather than only a narrower target.
+///
+/// The tick region is 44pt wide — `MIN_TARGET` — and the full height of the
+/// row, which is as much as a 22pt row can give; `src/design/tapTargets.test.ts`
+/// cannot see Swift, so this is the note that says so. That costs 24pt of a
+/// small widget's ~130pt content width, which is the reason the whole row was
+/// tried instead: the title drops from about thirteen characters to eight.
+/// Measured against an accidental completion of the *wrong* chore, eight
+/// characters is the better trade — and the title is still the larger half of
+/// the row, so the safe thing to tap is also the easiest.
 struct PlanRow: View {
     let row: Snapshot.Row
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        if row.done {
-            content.accessibilityLabel("\(row.title), done")
-        } else {
-            Button(intent: TickIntent(occurrenceKey: row.id)) {
-                content
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Mark \(row.title) done")
-        }
-    }
-
-    private var content: some View {
         HStack(spacing: 8) {
             RoundedRectangle(cornerRadius: 2)
                 .fill(inkColor(row.ink, row.inkDark, scheme))
                 .frame(width: 3)
 
-            box
+            /*
+             * Both directions, from the same place.
+             *
+             * `TickIntent` and `UntickIntent` write to two queues, and each
+             * withdraws the key from the other — so tapping twice before the
+             * app next opens leaves the later intention queued rather than one
+             * of each.
+             */
+            if row.done {
+                Button(intent: UntickIntent(occurrenceKey: row.id)) {
+                    target
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(row.title), done. Take it back")
+            } else {
+                Button(intent: TickIntent(occurrenceKey: row.id)) {
+                    target
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Mark \(row.title) done")
+            }
 
+            /*
+             * Inert, so it falls through to opening the app.
+             *
+             * This is the half of the row that is safe to touch, and it is
+             * most of it. Without something inert there is nowhere on a small
+             * widget's face to tap that does not change data.
+             */
             Text(row.title)
                 .font(.system(size: 14, weight: .medium))
                 .foregroundStyle(row.done ? Color.faint : Color.ink)
@@ -129,9 +198,18 @@ struct PlanRow: View {
             Spacer(minLength: 0)
         }
         .frame(height: 22)
-        // The row's own area is the hit region, which is wider than 44pt at
-        // every widget size and needs no padding to get there.
-        .contentShape(Rectangle())
+    }
+
+    /// The box, inside a target big enough to mean it.
+    ///
+    /// `.leading`, so the extra width goes to the right of the box rather than
+    /// being split either side. Centred, the 20pt box sat 12pt off the ink
+    /// stripe and pushed the title 24pt right — paying twice for the same
+    /// 44pt on a widget already short of title room.
+    private var target: some View {
+        box
+            .frame(width: 44, height: 22, alignment: .leading)
+            .contentShape(Rectangle())
     }
 
     private var box: some View {
@@ -151,11 +229,122 @@ struct PlanRow: View {
     }
 }
 
+/// One row's own height, and the gap drawn under it.
+private let rowHeight: CGFloat = 22
+private let rowGap: CGFloat = 6
+/// What a row occupies when something follows it.
+private let rowPitch: CGFloat = rowHeight + rowGap
+/// The "+N more" line: SF 12pt, whose line height is a shade over fourteen.
+private let footerHeight: CGFloat = 15
+
 struct ChorusWidgetView: View {
     let entry: PlanEntry
-    @Environment(\.widgetFamily) private var family
 
-    private var visibleRows: Int { family == .systemLarge ? 7 : 3 }
+    /**
+     How many rows actually fit, measured rather than guessed.
+
+     It was `family == .systemLarge ? 7 : 3`, which left a large widget with
+     about three rows' worth of empty space under the list. Jake: *"The widget
+     also has a lot of blank space at the bottom for some reason even though
+     there's more room for tasks."*
+
+     Two numbers cannot be right across three families and every screen size
+     Apple ships, and the failure is silent in both directions — too few wastes
+     the space, too many clips the last row. `GeometryReader` gives the real
+     height, so this is arithmetic instead of a guess: subtract the "+N more"
+     line's own pitch so it never gets pushed off by the rows it describes, and
+     keep at least one row so a very short container still shows something.
+     */
+    private func visibleRows(in height: CGFloat, total: Int) -> Int {
+        /*
+         * `rowPitch` counts a row *and* the gap under it, so n rows occupy
+         * `n * rowPitch - rowGap` — there is no gap after the last one. The
+         * first version divided by the pitch without adding that gap back,
+         * and so lost a row whenever the remainder was at least `rowHeight`.
+         */
+        let withoutFooter = Int(((height + rowGap) / rowPitch).rounded(.down))
+        if withoutFooter >= total { return max(1, withoutFooter) }
+
+        /*
+         * Room for the "+N more" line, which needs its own height plus the gap
+         * above it — not a whole row's pitch, which is what the first version
+         * reserved. Over-reserving cost a second row, so a small widget showed
+         * two where three fit: fewer rows than the hard-coded number this
+         * replaced, while fixing a complaint about empty space.
+         */
+        let forRows = height + rowGap - (footerHeight + rowGap)
+        return max(1, Int((forRows / rowPitch).rounded(.down)))
+    }
+
+    /**
+     The rows worth a slot: what is left, plus whatever was just tapped.
+
+     A finished row is **not** shown. Jake: *"once you check something it just
+     stays on there indefinitely rather than being eventually replaced by
+     another task"* — and the previous answer, sinking them to the bottom,
+     only replaced them once there was enough outstanding work to push them
+     off. On a three-row widget with four things to do, a chore ticked at
+     breakfast still held a third of the face all day.
+
+     The header keeps saying "2 of 5", so nothing is hidden about the day; the
+     *list* is just about what remains, which is what a three-row window is
+     good for.
+
+     The exception is the row under your finger. Hiding it the instant it is
+     ticked would take the undo with it — and an accidental tick that cannot be
+     undone is the whole complaint this started from.
+
+     No ordering happens here. The app writes the rows outstanding-first, so
+     dropping the finished ones leaves the next ones in the order it chose; a
+     second copy of that rule in Swift is the drift `POSTMORTEM-SWIFT.md` is
+     about.
+     */
+    private func candidates(_ snapshot: Snapshot) -> [Snapshot.Row] {
+        snapshot.rows.filter { !$0.done || $0.id == entry.holding }
+    }
+
+    /*
+     The rows that actually fit, with the held one guaranteed to be among them.
+
+     `prefix` alone was not enough, and the gap only opens on the flow people
+     actually use: tap a row on the widget, then open the app. The app drains
+     the tick, writes the chore, and republishes the snapshot — and
+     `widgetSnapshot` sinks finished rows to the end of the list. So the row
+     under your finger, which `candidates` has just gone to the trouble of
+     keeping, arrives last and falls into "+2 more" while the hold is still
+     running. The undo is gone, which is the entire thing the hold exists for.
+
+     When that happens the held row takes the last visible slot. It costs ten
+     seconds of one outstanding chore's visibility, which is the right way
+     round: the outstanding row comes back on its own, and an accidental tick
+     that cannot be undone is the complaint this started from.
+
+     The "+N more" count is unchanged by the swap — one row in, one row out.
+     */
+    private func windowed(_ rows: [Snapshot.Row], shown: Int) -> [Snapshot.Row] {
+        var visible = Array(rows.prefix(shown))
+        guard let held = entry.holding,
+              !visible.contains(where: { $0.id == held }),
+              let row = rows.first(where: { $0.id == held })
+        else { return visible }
+
+        /*
+         `visibleRows` returns `max(1, …)` on both paths and the caller only
+         renders when `candidates` is non-empty, so `prefix` is never empty
+         here. Asserted rather than handled: an earlier version had an
+         `if visible.isEmpty { return [row] }` arm, which was dead *and*
+         dishonest — it would have shown one row while the footer went on
+         printing "+N more" for all of them, double-counting the held row. A
+         later version folded the same test into the `guard`, which is an
+         always-true term compiled into the binary and reads as control flow
+         somebody has to re-derive. The swap below keeps the count right: one
+         row in, one row out.
+         */
+        assert(!visible.isEmpty, "windowed() called with no visible rows")
+
+        visible[visible.count - 1] = row
+        return visible
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -168,17 +357,34 @@ struct ChorusWidgetView: View {
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(Color.ink)
                     Spacer()
+                } else if candidates(snapshot).isEmpty {
+                    /*
+                     * Everything on the plan is finished. The header already
+                     * says "5 of 5", so this is the same state as an empty
+                     * plan from the widget's point of view — what is left is
+                     * nothing — and it should read as the achievement rather
+                     * than as a blank list.
+                     */
+                    Spacer()
+                    Text("All done today.")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Color.ink)
+                    Spacer()
                 } else {
-                    VStack(alignment: .leading, spacing: 6) {
-                        ForEach(snapshot.rows.prefix(visibleRows)) { row in
-                            PlanRow(row: row)
+                    let rows = candidates(snapshot)
+                    GeometryReader { geometry in
+                        let shown = visibleRows(in: geometry.size.height, total: rows.count)
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(windowed(rows, shown: shown)) { row in
+                                PlanRow(row: row)
+                            }
+                            if rows.count > shown {
+                                Text("+\(rows.count - shown) more")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(Color.faint)
+                            }
+                            Spacer(minLength: 0)
                         }
-                    }
-                    Spacer(minLength: 0)
-                    if snapshot.rows.count > visibleRows {
-                        Text("+\(snapshot.rows.count - visibleRows) more")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(Color.faint)
                     }
                 }
             } else {

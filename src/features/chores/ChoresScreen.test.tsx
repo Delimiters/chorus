@@ -53,7 +53,32 @@ jest.mock('@/data/hooks/useChores', () => ({
   }),
   useOneOffCompletions: () => ({ data: mockCompletions }),
   useToggleSomeday: () => ({ mutate: jest.fn() }),
+  // The desktop table's bulk archive. Mocked here because this file mocks the
+  // whole module, so a hook added to it is invisible until it is listed —
+  // which is how eleven tests in this file went red on an unrelated change.
+  useArchiveChores: () => ({ mutate: mockArchive, isPending: false, data: undefined }),
 }));
+
+/**
+ * The desktop table's bulk archive.
+ *
+ * Listed because this file mocks the whole module, so a hook added to it is
+ * invisible until it appears here — which is how eleven tests in this file
+ * went red on an unrelated change, twice.
+ *
+ * Not asserted anywhere in this file: nothing here renders `ChoresScreen` with
+ * `desktop` true, because `useIsDesktop()` is false under the native preset.
+ * An earlier comment here claimed "spied on by the desktop tests below" and
+ * there were none.
+ *
+ * The desktop branch is covered in two places instead:
+ * `ChoresTable.test.tsx` renders the table directly, and
+ * `ChoresScreenDesktop.test.tsx` mocks the breakpoint rather than accepting
+ * it, so the screen's own desktop wiring is tested too. Leaving that
+ * untested is what hid the screen handing the table an ink *name* where a
+ * colour was required.
+ */
+const mockArchive = jest.fn();
 
 jest.mock('@/data/hooks/useHousehold', () => ({
   useHousehold: () => ({ data: { timeZone: 'UTC', weekStartsOn: 0 } }),

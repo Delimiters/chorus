@@ -1,6 +1,7 @@
 import { Tabs } from 'expo-router';
 import { View, type ColorValue } from 'react-native';
 
+import { useIsDesktop } from '@/design/breakpoints';
 import { useTheme } from '@/design/theme';
 import { type } from '@/design/tokens';
 import { useNoteBadge } from '@/features/notes/useUnseenNotes';
@@ -47,6 +48,14 @@ export default function TabLayout() {
    */
   const badge = useNoteBadge();
 
+  /*
+   * On a laptop the rail in `(app)/_layout` is the navigation, so the bottom
+   * bar would be a second copy of it. Hidden rather than removed: the four
+   * screens are still a tab navigator, so state, history and `navigate` all
+   * behave exactly as they do on the phones — only the chrome is gone.
+   */
+  const desktop = useIsDesktop();
+
   return (
     <Tabs
       screenOptions={{
@@ -54,6 +63,13 @@ export default function TabLayout() {
         tabBarActiveTintColor: colors.text,
         tabBarInactiveTintColor: colors.textFaint,
         tabBarStyle: { backgroundColor: colors.paper, borderTopColor: colors.rule },
+        /*
+         * After the line above, not before it — a spread that lands first is
+         * simply overwritten by the literal that follows, which is a silent
+         * no-op rather than an error. The bottom bar would have stayed visible
+         * underneath the rail.
+         */
+        ...(desktop ? { tabBarStyle: { display: 'none' as const } } : {}),
         tabBarLabelStyle: {
           fontSize: 10,
           fontWeight: type.label.fontWeight,

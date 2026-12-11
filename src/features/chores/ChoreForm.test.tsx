@@ -1178,18 +1178,27 @@ describe('a long step', () => {
      */
     await renderForm();
     await userEvent.press(screen.getByRole('button', { name: 'Add a step' }));
-    const step = screen.getByLabelText('Step 1');
 
-    await userEvent.type(step, 'e'.repeat(SUBTASK_TITLE_MAX + 10));
-
-    expect((step.props.value as string).length).toBe(SUBTASK_TITLE_MAX);
     /*
-     * An explicit timeout because `userEvent.type` costs one event per
-     * character: this runs ~2.7s against a 200-character cap, and the default
-     * 5000ms would make the *next* widening fail here by timeout rather than by
-     * assertion — on the very change this test exists to guard.
+     * Seeded to just under the cap, then typed across it.
+     *
+     * The first version typed all 210 characters, which costs one event each
+     * and took 20-odd seconds against its own 20000ms timeout — a test that
+     * failed by *timeout*, intermittently, on a change it was not guarding.
+     * It had already been given a budget four times the default to stay green,
+     * which should have been the signal.
+     *
+     * `changeText` bypasses `maxLength`, so it cannot be used to prove the cap
+     * — but it is perfectly good for putting the field somewhere *below* it.
+     * The five typed characters are then the whole of the behaviour under
+     * test: two accepted, three refused, at the boundary where getting it
+     * wrong matters. Five events rather than two hundred and ten.
      */
-  }, 20000);
+    await fireEvent.changeText(screen.getByLabelText('Step 1'), 'e'.repeat(SUBTASK_TITLE_MAX - 2));
+    await userEvent.type(screen.getByLabelText('Step 1'), 'xxxxx');
+
+    expect((screen.getByLabelText('Step 1').props.value as string).length).toBe(SUBTASK_TITLE_MAX);
+  });
 
   it('past the old limit survives into the draft', async () => {
     // Through the field and back off the draft, which guards the trim-and-filter

@@ -17,6 +17,10 @@ import { useWidgetSync } from '@/data/hooks/useWidget';
 import { usePushRegistration } from '@/data/hooks/usePushRegistration';
 import { useReminderPolicy, useReminderStore } from '@/stores/reminderStore';
 import { LoadingState } from '@/design/components';
+import { columnContentStyle, CONTENT_MAX, useIsDesktop, useIsWeb } from '@/design/breakpoints';
+import { Sidebar } from '@/features/shell/Sidebar';
+import { View } from 'react-native';
+import { useNoteBadge } from '@/features/notes/useUnseenNotes';
 import { useColors } from '@/design/theme';
 import { useActiveHouseholdId, useAuthStatus } from '@/stores/sessionStore';
 import { useViewStore } from '@/stores/viewStore';
@@ -57,6 +61,14 @@ export default function AppLayout() {
     void hydrateNotesSeen();
   }, [hydrateNotesSeen]);
 
+  const desktop = useIsDesktop();
+  /*
+   * Whether the window can be resized at all, which is a different question
+   * from whether it is wide right now — see `isWeb`. This one decides the
+   * shape of the tree and so must not change while the app runs.
+   */
+  const web = useIsWeb();
+
   const reminderPolicy = useReminderPolicy();
   useRealtimeHousehold();
   useReminderSync({ policy: reminderPolicy });
@@ -83,9 +95,78 @@ export default function AppLayout() {
   // Selected on the next tick after the list resolves.
   if (householdId === null) return <LoadingState />;
 
-  return (
+  const stack = (
     <Stack
-      screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.paper } }}
+      screenOptions={{
+        headerShown: false,
+        /*
+         * A reading column rather than the whole window.
+         *
+         * At 1440 the rows ran the full width, which put a chore's title at
+         * the far left and its category and age at the far right with a hand's
+         * breadth of nothing between — the eye has to travel the whole way to
+         * pair them up.
+         */
+        contentStyle: columnContentStyle(colors.paper, { web: desktop, max: CONTENT_MAX }),
+      }}
     />
+  );
+
+  /*
+   * The phones keep the tree they have always had: the Stack, and nothing
+   * around it. There is no breakpoint to cross on a phone, so there is nothing
+   * to gain from the wrapper and a regression to risk by adding one.
+   */
+  if (!web) return stack;
+
+  return <WebShell desktop={desktop}>{stack}</WebShell>;
+}
+
+/**
+ * The rail, and the one tree it lives in.
+ *
+ * Two things are load-bearing here, both learned the hard way.
+ *
+ * **The rail is above the Stack, not inside the tab group.** It began as the
+ * tab bar itself, via `tabBarPosition: 'left'` — tidy, because it changed
+ * nothing about routing. It was also wrong: Chores, the chart, Categories,
+ * Stats and Settings are pushed routes *outside* the tab group, so opening one
+ * covered the tab navigator and took the rail with it. Clicking "All chores"
+ * made the navigation vanish.
+ *
+ * **The wrapper is always here, and only the rail comes and goes.** Returning
+ * a bare `<Stack>` below the breakpoint and a `<View><Sidebar/><Stack/></View>`
+ * above it reads fine and loses your work: React reconciles by type and
+ * position, so changing the root across the breakpoint unmounts the navigator
+ * and mounts a fresh one at the initial route. Dragging a 1200pt window down
+ * to 900 — or opening devtools, or going split-screen, all of which fire the
+ * same resize — threw away a half-typed chore with no warning. Keeping the
+ * `View` as the root the whole time makes crossing the breakpoint a re-render.
+ *
+ * It is also a component rather than inline JSX for a second reason:
+ * `useNoteBadge` must not run before the household resolves — `useUnseenNotes`
+ * records that as a load-bearing invariant, held by the guards in `AppLayout`
+ * — and a hook cannot be called after an early return. Rendering a child
+ * below the guards is how the call gets to be below them.
+ *
+ * It does *not* stop iOS computing the badge, and an earlier version of this
+ * comment claimed it did. The tab bar needs the same number, so
+ * `(tabs)/_layout.tsx` calls `useNoteBadge()` on every platform and always
+ * has. What moving it here fixes is the ordering, not the subscription.
+ */
+function WebShell({ desktop, children }: { desktop: boolean; children: React.ReactNode }) {
+  const colors = useColors();
+  /*
+   * Held here so the rail can show it without `features/shell` importing
+   * `features/notes` — features must not depend on each other, and the lint
+   * rule says so.
+   */
+  const badge = useNoteBadge();
+
+  return (
+    <View style={{ flex: 1, flexDirection: 'row', backgroundColor: colors.paper }}>
+      {desktop ? <Sidebar noteBadge={badge} /> : null}
+      <View style={{ flex: 1 }}>{children}</View>
+    </View>
   );
 }

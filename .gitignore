@@ -53,3 +53,7 @@ coverage/
 
 # One-off household seed data. Personal to a household, and this repo is public.
 scripts/seed/
+
+# Static web export (built by Vercel, never committed)
+/dist
+/.vercel

@@ -16,6 +16,7 @@
 import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useMemo } from 'react';
 
+import { writeInBatches, type BulkWriteResult } from '@/core/lib/batch';
 import type { CivilDate } from '@/core/civil/types';
 import { somedayKeyOf } from '@/core/recurrence/period';
 import { useActiveHouseholdId, useUserId } from '@/stores/sessionStore';
@@ -188,5 +189,52 @@ export function useArchiveChore() {
     mutationFn: ({ choreId, archived }: { choreId: string; archived: boolean }) =>
       archiveChore(choreId, archived),
     onSuccess: invalidate,
+  });
+}
+
+/**
+ * Archiving many chores as one action.
+ *
+ * Not a loop of `useArchiveChore().mutate()`, which is what the desktop table
+ * did for one review round and which fails in two ways that are invisible from
+ * the outside:
+ *
+ * 1. **Errors vanish.** `useMutation` tracks one observer, and each `mutate()`
+ *    detaches the previous call from it — so firing 286 of them leaves the
+ *    hook reporting the status of the *last* one. The other 285 can fail with
+ *    nothing surfacing anywhere: there is no `MutationCache.onError` here, and
+ *    `mutations.retry` is 0, so a PostgREST timeout is a hard, silent loss.
+ * 2. **One invalidation each.** `useInvalidateHousehold` invalidates the root
+ *    household key, under which every other key nests — members, categories,
+ *    plan, notes, the lot. 286 of those is a refetch storm for every screen,
+ *    which on a laptop looks like the list flickering and the counter jumping
+ *    for several seconds.
+ *
+ * So: the same `archiveChore` call as the single-chore path — one write path,
+ * no second endpoint to drift — run a few at a time, invalidating **once** at
+ * the end, and returning what failed so the caller can say so.
+ *
+ * The batching itself lives in `core/lib/batch` rather than here, because
+ * for one review round it was an inline loop with a `Promise.allSettled` and
+ * an index-aligned failure pass, and no test in the repo touched any of it.
+ * `ChoresScreen.test.tsx` stubs this hook out and `ChoresTable.test.tsx`
+ * passes a `jest.fn()`, so the off-by-one, the index alignment and "report
+ * every failure, not just the last" were all unguarded — in the write path
+ * whose entire reason for existing is that the previous one lost errors.
+ */
+export function useArchiveChores() {
+  const invalidate = useInvalidateHousehold();
+
+  return useMutation({
+    mutationFn: async ({
+      chores,
+      archived,
+    }: {
+      chores: readonly { readonly id: string; readonly title: string }[];
+      archived: boolean;
+    }): Promise<BulkWriteResult> =>
+      writeInBatches(chores, (chore) => archiveChore(chore.id, archived)),
+    // Once, whatever happened — the successful writes still need to show up.
+    onSettled: invalidate,
   });
 }

@@ -5,12 +5,14 @@
 
 import { Redirect, Stack } from 'expo-router';
 
+import { columnContentStyle, FORM_MAX, useIsWeb } from '@/design/breakpoints';
 import { useColors } from '@/design/theme';
 import { useAuthStatus } from '@/stores/sessionStore';
 
 export default function AuthLayout() {
   const status = useAuthStatus();
   const colors = useColors();
+  const web = useIsWeb();
 
   if (status === 'signedIn') return <Redirect href="/" />;
 
@@ -18,7 +20,7 @@ export default function AuthLayout() {
     <Stack
       screenOptions={{
         headerShown: false,
-        contentStyle: { backgroundColor: colors.paper },
+        contentStyle: columnContentStyle(colors.paper, { web, max: FORM_MAX }),
       }}
     />
   );

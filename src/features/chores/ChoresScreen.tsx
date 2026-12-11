@@ -14,8 +14,15 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { describeSchedule } from '@/core/recurrence/describe';
 import { type Chore } from '@/data/api/chores';
+import { useIsDesktop } from '@/design/breakpoints';
+import { buildRows, ChoresTable } from './ChoresTable';
 import type { CivilDate } from '@/core/civil/types';
-import { useChoreList, useOneOffCompletions, useToggleSomeday } from '@/data/hooks/useChores';
+import {
+  useArchiveChores,
+  useChoreList,
+  useOneOffCompletions,
+  useToggleSomeday,
+} from '@/data/hooks/useChores';
 import { useHousehold, useMembers } from '@/data/hooks/useHousehold';
 import { useUserId } from '@/stores/sessionStore';
 import { ADD_BUTTON_CLEARANCE, AddChoreButton } from '@/design/AddButton';
@@ -49,6 +56,8 @@ export function ChoresScreen() {
     safeDayStart(household.data?.dayStartsAtHour),
   );
   const categories = useCategoryList();
+  const desktop = useIsDesktop();
+  const archiveMany = useArchiveChores();
 
   /** When each one-off chore was ticked off, if it was. */
   const doneByChore = useMemo(() => {
@@ -56,6 +65,32 @@ export function ChoresScreen() {
     for (const c of oneOffDone.data ?? []) map.set(c.choreId, c.completedOn);
     return map;
   }, [oneOffDone.data]);
+
+  /** Foreign keys resolved to names once, for the desktop table. */
+  const desktopRows = useMemo(
+    () =>
+      buildRows(
+        query.data?.chores ?? [],
+        (id) => (id === null ? null : (categories.find((c) => c.id === id)?.name ?? null)),
+        (id) => members.data?.find((m) => m.userId === id)?.displayName ?? null,
+        /*
+         * A colour, not an ink name.
+         *
+         * `accent` is an `InkName` — 'blue', 'pink', 'ochre' — and this passed
+         * it through raw for one review round, straight into
+         * `borderLeftColor`. 'pink' is a CSS keyword and rendered #FFC0CB
+         * instead of the curated #C2185B; 'ochre', 'rust' and 'slate' are not
+         * colours at all, so the browser dropped the declaration. The phone
+         * list three hundred lines below has always called `inkColor`.
+         */
+        (id) => {
+          const accent = members.data?.find((m) => m.userId === id)?.accent ?? null;
+          return accent === null ? null : inkColor(accent, isDark);
+        },
+        (chore) => doneByChore.get(chore.id) ?? null,
+      ),
+    [query.data, categories, members.data, isDark, doneByChore],
+  );
 
   const inkFor = (chore: Chore): string | null => {
     // Only a fixed assignment has a single owner. Rotating and fan-out chores
@@ -251,6 +286,75 @@ export function ChoresScreen() {
       </View>
     );
   };
+
+  /*
+   * On a laptop this screen becomes a table.
+   *
+   * Not a widened version of the list below — a different answer to a
+   * different question. The list is for reading a library of ten; the table is
+   * for *managing* one of forty-five, which needs search, sortable columns and
+   * acting on several at once. `useIsDesktop()` is `Platform.OS === 'web'`
+   * and a width, so iOS cannot reach any of it and the phone screen below is
+   * untouched.
+   */
+  if (desktop) {
+    return (
+      <SafeAreaView style={{ flex: 1, backgroundColor: colors.paper }} edges={['top']}>
+        <View style={{ flex: 1, padding: space.lg, gap: space.md }}>
+          <Stack gap={2} style={{ paddingHorizontal: space.sm }}>
+            <Txt variant="display" accessibilityRole="header">
+              Chores
+            </Txt>
+            {/*
+              Every band the table is showing, so the counts add up to the
+              rows. `finished` was missing, so a household with three ticked-off
+              one-time chores read "5 ACTIVE · 2 SOMEDAY · 0 ARCHIVED" over ten
+              rows.
+            */}
+            <Txt variant="mono" tone="faint">
+              {active.length} ACTIVE · {someday.length} SOMEDAY
+              {finished.length > 0 ? ` · ${String(finished.length)} DONE` : ''} · {archived.length}{' '}
+              ARCHIVED
+            </Txt>
+          </Stack>
+          <ChoresTable
+            rows={desktopRows}
+            busy={archiveMany.isPending}
+            showArchived={showArchived}
+            onShowArchived={setShowArchived}
+            failed={archiveMany.data?.failed ?? []}
+            failureReason={archiveMany.data?.firstError?.message ?? null}
+            onNew={() => router.push('/chore/new')}
+            /*
+             * The same mutation the phone list ticks Someday chores off with.
+             * Without it a Someday chore created on a laptop could not be
+             * completed anywhere: it produces no occurrences, so Today has
+             * nothing to tick, and the editor has no checkbox.
+             */
+            onToggleDone={(row, done) => {
+              toggleSomeday.mutate({ choreId: row.chore.id, done, today });
+            }}
+            onArchive={(chores, archived) => {
+              /*
+               * One mutation for the batch, not one per chore.
+               *
+               * It still calls the same `archiveChore` the single-chore path
+               * uses — one write path, no second endpoint to drift — but a few
+               * at a time, invalidating once, and reporting what failed. A
+               * loop of `mutate()` put 286 writes through a single observer,
+               * so every failure but the last was detached and surfaced
+               * nowhere.
+               */
+              archiveMany.mutate({
+                chores: chores.map((r) => ({ id: r.chore.id, title: r.title })),
+                archived,
+              });
+            }}
+          />
+        </View>
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.paper }} edges={['top']}>

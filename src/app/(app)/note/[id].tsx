@@ -1,5 +1,10 @@
 import { EditNoteScreen } from '@/features/notes/EditNoteScreen';
+import { FormColumn } from '@/design/FormColumn';
 
 export default function EditNoteRoute() {
-  return <EditNoteScreen />;
+  return (
+    <FormColumn>
+      <EditNoteScreen />
+    </FormColumn>
+  );
 }
