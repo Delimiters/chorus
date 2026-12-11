@@ -285,7 +285,7 @@ struct ChorusWidgetView: View {
         else { return visible }
 
         /*
-         `visibleRows` returns `max(1, …)` on both paths and the caller only
+         `rowsThatFit` returns `max(1, …)` on both paths and the caller only
          renders when `candidates` is non-empty, so `prefix` is never empty
          here. Asserted rather than handled: an earlier version had an
          `if visible.isEmpty { return [row] }` arm, which was dead *and*

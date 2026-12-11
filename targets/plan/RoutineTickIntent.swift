@@ -39,7 +39,7 @@ struct RoutineTickIntent: AppIntent {
         TapHold.routine.hold(occurrenceKey)
         TapQueue.routine.add(occurrenceKey)
         RoutineSnapshot.markDone(id: occurrenceKey)
-        WidgetCenter.shared.reloadAllTimelines()
+        WidgetCenter.shared.reloadTimelines(ofKind: "ChorusRoutineWidget")
         return .result()
     }
 }
@@ -78,7 +78,7 @@ struct RoutineUntickIntent: AppIntent {
         TapHold.routine.hold(occurrenceKey)
         TapQueue.routine.addUntick(occurrenceKey)
         RoutineSnapshot.markUndone(id: occurrenceKey)
-        WidgetCenter.shared.reloadAllTimelines()
+        WidgetCenter.shared.reloadTimelines(ofKind: "ChorusRoutineWidget")
         return .result()
     }
 }

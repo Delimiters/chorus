@@ -120,9 +120,22 @@ public class WidgetBridgeModule: Module {
             Self.write(json, to: Self.routineSnapshotURL)
         }
 
-        /// Asks every placed widget to rebuild its timeline.
-        Function("reloadTimelines") {
-            WidgetCenter.shared.reloadAllTimelines()
+        /**
+         Asks one widget kind to rebuild its timeline.
+
+         **Scoped, and it has to be.** This was `reloadAllTimelines()`, which
+         undid the reason the two snapshots are separate files: a chore tick
+         rewrote only `plan-snapshot.json`, and then asked the routine widget to
+         redraw content that had not moved. iOS budgets roughly 40-70 reloads a
+         day across *all* of an app's widgets, so with both widgets placed the
+         budget went twice as fast — which is the stale-all-evening failure the
+         split was justified by.
+
+         The kind strings are the ones in each `StaticConfiguration`, and
+         `src/core/widget/contract.test.ts` pins that they match and differ.
+         */
+        Function("reloadTimelines") { (kind: String) in
+            WidgetCenter.shared.reloadTimelines(ofKind: kind)
         }
 
         /**

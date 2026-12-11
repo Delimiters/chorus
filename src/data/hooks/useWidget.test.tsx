@@ -75,11 +75,11 @@ jest.mock('./useOccurrences', () => ({
 
 /** Chore ids anybody has flagged, as `useFlagsByChore` returns them. */
 let mockFlagged: readonly string[] = [];
-let mockFlagsUnavailable = false;
+let mockFlagsLoading = false;
 
 jest.mock('./useFlags', () => ({
   useFlagsByChore: () => new Map(mockFlagged.map((id) => [id, ['user-them']])),
-  useFlagsUnavailable: () => mockFlagsUnavailable,
+  useFlagsLoading: () => mockFlagsLoading,
 }));
 
 jest.mock('./usePlan', () => ({
@@ -198,7 +198,7 @@ beforeEach(() => {
   ];
   mockEntries = [];
   mockFlagged = [];
-  mockFlagsUnavailable = false;
+  mockFlagsLoading = false;
   mockOccurrencesLoading = false;
   mockOccurrencesError = null;
   mockPlanUnavailable = false;
@@ -231,7 +231,7 @@ describe('publishing the plan', () => {
     ['the members', () => (mockMembers = { data: undefined })],
     ['the occurrences', () => (mockOccurrencesLoading = true)],
     ['the plan entries', () => (mockPlanUnavailable = true)],
-    ['the flags', () => (mockFlagsUnavailable = true)],
+    ['the flags', () => (mockFlagsLoading = true)],
     /*
      * A *failed* read, which is a fourth state and was indistinguishable from
      * "loaded and empty" for as long as the gate only tested `isLoading`.

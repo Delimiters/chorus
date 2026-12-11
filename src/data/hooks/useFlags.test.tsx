@@ -67,7 +67,7 @@ jest.mock('@/stores/sessionStore', () => ({
 }));
 
 // eslint-disable-next-line import/first
-import { useFlagsUnavailable, useToggleFlag } from './useFlags';
+import { useToggleFlag } from './useFlags';
 
 function harness() {
   const client = new QueryClient({
@@ -236,58 +236,5 @@ describe('what the cache looks like before the write lands', () => {
 
     await waitFor(() => expect(result.current.isError).toBe(true));
     expect(client.getQueryData<ChoreFlagRow[]>(qk.flags(HOUSE))).toEqual(before);
-  });
-});
-
-/**
- * "Unknown rather than absent", for the one caller that makes a claim out of it.
- *
- * `useFlagsByChore` returns an empty map for loading, for a failed read and for
- * a household with nothing flagged alike. The home-screen widget orders flagged
- * work first, so an empty map from a failed read republishes somebody's widget
- * in a different order with no flags in it — silently, and it is the ordering
- * that is the whole reason the widget reads flags at all.
- *
- * The widget's own suite mocks this hook, so without these the `isError` term
- * could be deleted with the entire `app` project staying green. It was checked:
- * it could.
- */
-describe('useFlagsUnavailable', () => {
-  afterEach(() => {
-    mockListFails = false;
-  });
-
-  it('is true while the read is in flight, then false', async () => {
-    const { wrapper } = harness();
-    const { result } = renderHook(() => useFlagsUnavailable(), { wrapper });
-    expect(result.current).toBe(true);
-    await waitFor(() => expect(result.current).toBe(false));
-  });
-
-  it('is false for a household with nothing flagged', async () => {
-    mockServerRows = [];
-    const { wrapper } = harness();
-    const { result } = renderHook(() => useFlagsUnavailable(), { wrapper });
-    await waitFor(() => expect(result.current).toBe(false));
-  });
-
-  it('stays true when the read failed', async () => {
-    mockListFails = true;
-    const { client, wrapper } = harness();
-    const { result } = renderHook(() => useFlagsUnavailable(), { wrapper });
-
-    /*
-     * Waited on the *query's* status, not on the hook's value.
-     *
-     * The first version of this did `await waitFor(() => expect(result.current)
-     * .toBe(true))` followed by one microtask, which passed on the very first
-     * render — while the query was still loading, where every implementation
-     * returns true. The mutation test stayed green. The read has to be
-     * observed as settled-and-failed before the assertion means anything.
-     */
-    await waitFor(() => {
-      expect(client.getQueryState(qk.flags(HOUSE))?.status).toBe('error');
-    });
-    expect(result.current).toBe(true);
   });
 });

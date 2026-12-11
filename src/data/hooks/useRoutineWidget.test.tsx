@@ -47,6 +47,14 @@ let mockDayLoading = false;
 let mockDayError: Error | null = null;
 /** The chore agenda, for a linked item's other half. */
 let mockAgenda: readonly { choreId: string; occurrenceKey: string; dueOn: string }[] = [];
+/**
+ * Whether the *chore* queries have resolved, which the drain also needs.
+ *
+ * Hard-coded to `isLoading: false` in the first version of this harness, which
+ * is why it could not see the drain replaying a linked tick with no agenda.
+ */
+let mockChoresLoading = false;
+let mockChoresError: Error | null = null;
 /** Rejects when a test is pretending to be offline. */
 let mockToggleFails = false;
 const mockToggle = jest.fn(
@@ -74,7 +82,13 @@ jest.mock('../today', () => ({ useToday: () => '2026-03-16' }));
 
 jest.mock('./useOccurrences', () => ({
   quantiseWindow: () => ({ start: '2026-03-01', end: '2026-03-28' }),
-  useOccurrences: () => ({ items: [], agenda: mockAgenda, chores: [], isLoading: false }),
+  useOccurrences: () => ({
+    items: [],
+    agenda: mockAgenda,
+    chores: [],
+    isLoading: mockChoresLoading,
+    error: mockChoresError,
+  }),
 }));
 
 jest.mock('./useRoutines', () => ({
@@ -127,6 +141,8 @@ beforeEach(() => {
   mockDayLoading = false;
   mockDayError = null;
   mockAgenda = [];
+  mockChoresLoading = false;
+  mockChoresError = null;
   mockToggleFails = false;
   mockToggle.mockClear();
 });
@@ -324,6 +340,66 @@ describe('replaying what was tapped on the home screen', () => {
       occurrenceKey: `v1:dishes:${TODAY}`,
       dueOn: TODAY,
     });
+  });
+
+  /**
+   * **The drain waits for the chore queries too**, and the first version did not.
+   *
+   * The routine side is two reads and the chore side is five, so the routines
+   * routinely resolve first. In that window a tick on a linked item found no
+   * agenda, passed `chore: null`, wrote the routine completion and then
+   * **acknowledged the key** — so the chore half of `tick_routine` was lost for
+   * good, with nothing queued and nothing logged anywhere.
+   *
+   * The fixture is the discriminating one: a linked item whose chore *is* due
+   * today, with the chore query still in flight.
+   */
+  it('does not replay a linked tick before the chore query has resolved', async () => {
+    mockOccurrences = [occurrence('wash-up', { linkedChoreId: 'dishes' })];
+    mockAgenda = [];
+    mockChoresLoading = true;
+    const transport = recorder();
+    transport.routineTicks = [`wash-up:${TODAY}`];
+    render(transport);
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(mockToggle).not.toHaveBeenCalled();
+    expect(transport.routineTicks).toEqual([`wash-up:${TODAY}`]);
+  });
+
+  it('does not replay one when the chore query failed either', async () => {
+    mockOccurrences = [occurrence('wash-up', { linkedChoreId: 'dishes' })];
+    mockChoresError = new Error('503');
+    const transport = recorder();
+    transport.routineTicks = [`wash-up:${TODAY}`];
+    render(transport);
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(mockToggle).not.toHaveBeenCalled();
+    expect(transport.routineTicks).toEqual([`wash-up:${TODAY}`]);
+  });
+
+  /**
+   * A tap is completed on the day it was *due*, not the day it is replayed.
+   *
+   * `on` becomes `completed_on`. A tap at eleven on Sunday night, replayed when
+   * the app opens on Monday, happened on Sunday — and recording Monday left
+   * `completed_on` and `due_on` disagreeing about one event, which the stats
+   * screen reads as expected-versus-actual.
+   */
+  it('records the completion against the occurrence’s own day', async () => {
+    const yesterday = '2026-03-15';
+    mockOccurrences = [occurrence('stretch', { dueOn: yesterday })];
+    const transport = recorder();
+    transport.routineTicks = [`stretch:${yesterday}`];
+    render(transport);
+
+    await waitFor(() => expect(mockToggle).toHaveBeenCalledTimes(1));
+    expect(mockToggle.mock.calls[0]?.[0].on).toBe(yesterday);
   });
 
   it('passes no chore when nothing of it is due that day', async () => {

@@ -228,3 +228,108 @@ recording because the shape recurs:
   directly.
 
 The layout and the tap targets can only be checked on the phone.
+
+---
+
+## What the review found, including that the central rationale was wrong
+
+Seven findings. The first was a blocker of my own making and the third said the
+argument this whole design rests on did not hold.
+
+### 1. A committed `node_modules` symlink pointing at itself (HIGH, blocker)
+
+The branch was built in a `git worktree`, and the worktree needed the real
+install, so a symlink was made to it — and committed, because **`.gitignore`
+had `node_modules/` with a trailing slash, which does not ignore a *symlink* of
+that name.** Checking the branch out in the main clone then replaced the real
+install with a link pointing at itself: `npm`, `node`, `jest` and `tsc` all
+failed with "Too many levels of symbolic links".
+
+Untracked, deleted, reinstalled, and `.gitignore` now carries both spellings
+with a note saying why.
+
+### 2. The drain did not wait for the chore queries (HIGH)
+
+The gate covered the household, the roster and the routine day. It did not cover
+`useOccurrences`, whose agenda is where the drain looks up a linked item's chore
+occurrence — and the routine side is two reads against the chore side's five, so
+**the routines routinely resolve first**.
+
+In that window a tick on a linked item found no agenda, passed `chore: null`,
+wrote the routine completion, and then *acknowledged the key*. The chore half of
+`tick_routine` was lost for good: nothing queued, nothing logged, and the chore
+simply not ticked.
+
+The file's own header says the gate exists to prevent exactly this. The tests
+could not see it because the harness hard-coded `isLoading: false`.
+
+### 3. `reloadTimelines()` reloaded every widget, so the two-file split saved nothing
+
+The sharpest finding, because it says a dozen comments were justifying a cost
+they did not avoid.
+
+`WidgetCenter.shared.reloadAllTimelines()` is what the bridge called — from both
+publishes and all four App Intents. So a chore tick *did* ask the routine widget
+to redraw a file it had not touched, which is the precise thing the separate
+files, the separate hooks and the whole "roughly 40–70 reloads a day" argument
+were for. With both widgets placed, the budget went twice as fast.
+
+The bridge now takes a kind: `reloadTimelines(ofKind:)`. The kind strings moved
+to `src/core/widget/kinds.ts` — they are a cross-process contract like the
+snapshot field names — and `contract.test.ts` pins that the two literals in
+TypeScript match the two `StaticConfiguration(kind:)` literals in Swift, and
+that nothing anywhere calls `reloadAllTimelines` again. A mismatch there has no
+symptom on either side alone: WidgetKit is asked to reload a kind nothing is
+registered under, does nothing, and the widget never updates.
+
+### 4. The routine window had no look-back, and replays recorded the wrong day
+
+`useRoutineDay` fetched the viewed week and one forward, which is right for a
+screen that pages within a week without refetching. The drain needs history: a
+tap made on the last day of a week and replayed after the day rolled over found
+no matching occurrence, and an unmatched key is **acknowledged and dropped** —
+the tap silently gone, which is the failure the two-call protocol exists to
+prevent. The chore drain takes two weeks back for this reason; the hook now
+accepts `weeksBack` and the widget passes 2.
+
+Separately, the replay passed `on: today` as `completed_on`. A tap at eleven on
+Sunday night replayed on Monday happened on *Sunday*, and recording Monday left
+`completed_on` and `due_on` disagreeing about one event — which the stats
+screen reads as expected-versus-actual. It now passes `occurrence.dueOn`.
+
+### 5. A comment called an inert flag a privacy guard (LOW)
+
+`showOthers: false` was described here as one of two guards on a housemate's
+routine. It is not: it shapes `day.summary`, which this hook never reads, while
+`day.occurrences` carries every member's items regardless. The owner filter in
+`routineWidgetSnapshot` is the only one. Describing an inert flag as a guard is
+how the real one later gets deleted as redundant.
+
+### 6. The error gate was over-strict on flags (LOW)
+
+Folding `isError` into both widget gates was right for the plan and wrong for
+the flags, and the asymmetry is the point:
+
+- The **plan** decides *which rows exist*. Publishing without it shows an empty
+  day, so an errored plan has to block.
+- The **flags** decide only the *order* of rows that exist. Blocking on them
+  meant a persistent flag failure froze the widget on a stale day **and** stopped
+  `syncCard` running at all, so a Live Activity card raised earlier could never
+  be ended.
+
+So flags are waited for but not held hostage: a fresh day in imperfect order
+beats yesterday's day in perfect order. `useFlagsUnavailable` is gone again and
+`useFlagsLoading` is back, with the reasoning written where the gate is.
+
+### 7. A comment still named the function this PR renamed (LOW)
+
+`visibleRows` → `rowsThatFit` in `RowFit.swift`; the chore widget's copy of the
+twin comment was missed.
+
+## Verification, round one of the widget
+
+2,457 tests, `npm run verify` 0, coverage gate 0, `npm run swift:typecheck` OK.
+
+Mutation-tested, each confirmed red when reverted: an unscoped reload in the
+bridge (1 test), a wrong kind string in core (1), dropping the chore gate from
+the drain (2), recording the completion against today (1).

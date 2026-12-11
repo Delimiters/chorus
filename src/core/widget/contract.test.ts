@@ -17,6 +17,7 @@ import { join } from 'node:path';
 
 import { describe, expect, it } from '@jest/globals';
 
+import { CHORE_WIDGET_KIND, ROUTINE_WIDGET_KIND } from './kinds';
 import { routineWidgetSnapshot } from './routineSnapshot';
 import { widgetSnapshot, type WidgetSnapshot } from './snapshot';
 
@@ -478,6 +479,40 @@ describe('the two widgets’ namespaces', () => {
    * resolved second unreachable — a widget that appears in the gallery and
    * renders the other one's content, with nothing logged.
    */
+  /**
+   * **Every reload is scoped to one kind.**
+   *
+   * `reloadAllTimelines()` undid the reason the two snapshots are separate
+   * files: a chore tick rewrote only `plan-snapshot.json` and then asked the
+   * routine widget to redraw content that had not moved. iOS budgets roughly
+   * 40-70 reloads a day across *all* of an app's widgets, so with both placed
+   * the budget went twice as fast — the stale-all-evening failure the split is
+   * justified by. It compiles and works either way, which is why it is pinned.
+   */
+  it('never reload every widget at once', () => {
+    for (const file of [MODULE, WIDGET_TICK, ROUTINE_TICK]) {
+      expect(code(file)).not.toContain('reloadAllTimelines');
+    }
+    expect(code(WIDGET_TICK)).toContain('reloadTimelines(ofKind: "ChorusWidget")');
+    expect(code(ROUTINE_TICK)).toContain('reloadTimelines(ofKind: "ChorusRoutineWidget")');
+  });
+
+  /**
+   * And the kinds JavaScript asks for are the kinds Swift is configured under.
+   *
+   * Two independent string literals in two languages. A typo is a widget that
+   * never redraws when the app publishes, with nothing logged — and the app's
+   * own type system cannot see the Swift side at all.
+   */
+  it('are reloaded by the kinds they are configured under', () => {
+    const declared = [
+      ...code(WIDGET_BUNDLE).matchAll(/StaticConfiguration\(kind: "(\w+)"/g),
+      ...code(ROUTINE_WIDGET).matchAll(/StaticConfiguration\(kind: "(\w+)"/g),
+    ].map((m) => m[1] as string);
+
+    expect([...declared].sort()).toEqual([CHORE_WIDGET_KIND, ROUTINE_WIDGET_KIND].sort());
+  });
+
   it('are configured under different kinds', () => {
     const kinds = [
       ...code(WIDGET_BUNDLE).matchAll(/StaticConfiguration\(kind: "(\w+)"/g),

@@ -16,6 +16,7 @@
 import { Platform } from 'react-native';
 
 import type { ActivityState, WidgetSnapshot } from '@/core/widget/snapshot';
+import { CHORE_WIDGET_KIND, ROUTINE_WIDGET_KIND } from '@/core/widget/kinds';
 import type { RoutineWidgetSnapshot } from '@/core/widget/routineSnapshot';
 /*
  * A relative path, not an alias. A local Expo module is not a package, and
@@ -91,14 +92,19 @@ export const nativeWidget: WidgetTransport = {
      * file that did not change spends one of the ~40–70 reloads iOS budgets
      * per day for nothing.
      */
-    if (written) bridge.reloadTimelines();
+    if (written) bridge.reloadTimelines(CHORE_WIDGET_KIND);
     return written;
   },
 
   publishRoutine(snapshot) {
     if (bridge === null) return false;
     const written = bridge.writeRoutineSnapshot(JSON.stringify(snapshot));
-    if (written) bridge.reloadTimelines();
+    /*
+     * The routine kind only. An unscoped reload here would ask the chore widget
+     * to redraw a file this call did not touch, which is exactly the budget the
+     * two-file split exists to protect.
+     */
+    if (written) bridge.reloadTimelines(ROUTINE_WIDGET_KIND);
     return written;
   },
 

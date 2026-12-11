@@ -44,7 +44,7 @@ struct TickIntent: AppIntent {
         TapHold.plan.hold(occurrenceKey)
         TapQueue.plan.add(occurrenceKey)
         Snapshot.markDone(id: occurrenceKey)
-        WidgetCenter.shared.reloadAllTimelines()
+        WidgetCenter.shared.reloadTimelines(ofKind: "ChorusWidget")
         return .result()
     }
 }
@@ -85,7 +85,7 @@ struct UntickIntent: AppIntent {
         TapHold.plan.hold(occurrenceKey)
         TapQueue.plan.addUntick(occurrenceKey)
         Snapshot.markUndone(id: occurrenceKey)
-        WidgetCenter.shared.reloadAllTimelines()
+        WidgetCenter.shared.reloadTimelines(ofKind: "ChorusWidget")
         return .result()
     }
 }

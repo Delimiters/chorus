@@ -63,15 +63,20 @@ export function useRoutineWidgetSync({
   const weekStartsOn = (household.data?.weekStartsOn ?? 0) as 0 | 1 | 2 | 3 | 4 | 5 | 6;
 
   /*
-   * `showOthers: false`, and not as a preference.
+   * `weeksBack: 2`, matching the chore drain, and `showOthers: false` only
+   * because the day summary is unused here.
    *
-   * The snapshot is a file on disk that the home screen renders without asking
-   * anybody anything, and a housemate's shared routine has no business there.
-   * `routineWidgetSnapshot` filters by owner as well, so this is the cheaper of
-   * two guards rather than the only one — but it is also the one that keeps the
-   * day summary from counting their work towards your score.
+   * **The owner filter is in `routineWidgetSnapshot`, and it is the only one.**
+   * An earlier comment here called `showOthers` a privacy guard; it is not —
+   * it shapes `day.summary`, which this hook never reads, while
+   * `day.occurrences` carries every member's items regardless. Describing an
+   * inert flag as a guard is how the real one later gets removed as redundant.
+   *
+   * The look-back is what the drain needs: a tap made before the app was last
+   * opened is replayed against this list, and a window with no history drops a
+   * tap made on one side of a week boundary.
    */
-  const day = useRoutineDay(today, { showOthers: false });
+  const day = useRoutineDay(today, { showOthers: false, weeksBack: 2 });
 
   /**
    * The chore agenda, for a linked item's other half.
@@ -106,7 +111,23 @@ export function useRoutineWidgetSync({
     household.data !== undefined &&
     members.data !== undefined &&
     !day.isLoading &&
-    day.error === null;
+    day.error === null &&
+    /*
+     * **The chore query too, which the first version left out.**
+     *
+     * The drain looks a linked item's chore occurrence up in the agenda. The
+     * routine queries are two reads and the chore ones are five, so the
+     * routines routinely resolve first — and a tick replayed in that window
+     * found no agenda, passed `chore: null`, wrote the routine completion and
+     * then **acknowledged the key**. The chore half of `tick_routine` was lost
+     * for good, with nothing queued and nothing logged.
+     *
+     * The publish does not need the agenda, so gating it on this costs a
+     * fraction of a second of staleness on a cold start. The drain does, and it
+     * is the half that cannot be repaired.
+     */
+    !chores.isLoading &&
+    chores.error === null;
 
   const ink = useMemo(() => {
     const me = (members.data ?? []).find((member) => member.userId === userId);
@@ -169,11 +190,6 @@ export function useRoutineWidgetSync({
   useEffect(() => {
     agendaRef.current = chores.agenda;
   }, [chores.agenda]);
-
-  const todayRef = useRef(today);
-  useEffect(() => {
-    todayRef.current = today;
-  }, [today]);
 
   const draining = useRef(false);
 
@@ -256,7 +272,16 @@ export function useRoutineWidgetSync({
         await toggleRef.current.mutateAsync({
           occurrence,
           complete,
-          on: todayRef.current,
+          /*
+           * The occurrence's own day, not today.
+           *
+           * `on` becomes `completed_on`, and a tap made at eleven on Sunday
+           * night and replayed when the app opens on Monday was completed on
+           * Sunday. Passing today recorded it against a day it did not happen
+           * on, with `due_on` still on the day of the tap — two columns
+           * disagreeing about one event, which the stats screen reads.
+           */
+          on: occurrence.dueOn,
           chore,
         });
         return true;

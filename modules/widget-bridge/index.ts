@@ -17,8 +17,14 @@ export interface WidgetBridge {
    * one of the day's WidgetKit reloads on a widget that has not changed.
    */
   writeRoutineSnapshot(json: string): boolean;
-  /** Asks every placed widget to rebuild. */
-  reloadTimelines(): void;
+  /**
+   * Asks one widget kind to rebuild.
+   *
+   * Scoped rather than `reloadAllTimelines()`: the two snapshots are separate
+   * files so a tick on one list does not spend a reload redrawing the other,
+   * and an unscoped reload threw that away.
+   */
+  reloadTimelines(kind: string): void;
   /** The ticks made from the home screen. Does not clear them. */
   pendingTicks(): string[];
   /** Forgets the given keys, leaving any that arrived since. */

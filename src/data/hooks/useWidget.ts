@@ -25,7 +25,7 @@ import {
 } from '@/core/widget/snapshot';
 import { inkByName } from '@/design/inks';
 import { useUserId } from '@/stores/sessionStore';
-import { useFlagsByChore, useFlagsUnavailable } from './useFlags';
+import { useFlagsByChore, useFlagsLoading } from './useFlags';
 import { nativeWidget, widgetAvailable, type WidgetTransport } from '../widget';
 import { useToday } from '../today';
 import { useHousehold, useMembers } from './useHousehold';
@@ -78,7 +78,20 @@ export function useWidgetSync({
    */
   const planUnavailable = usePlanUnavailable(today);
   const flagsByChore = useFlagsByChore();
-  const flagsUnavailable = useFlagsUnavailable();
+  /**
+   * `useFlagsLoading`, deliberately — not the "unavailable" variant.
+   *
+   * The asymmetry with the plan is the point. The plan decides **which rows
+   * exist**, so publishing without it would show an empty day; an errored plan
+   * has to block. Flags decide only the **order** of rows that exist, so
+   * blocking on an errored flag read would stop the day being published at all
+   * — and a persistent failure would freeze the widget on a stale day and leave
+   * a Live Activity card that can never be ended.
+   *
+   * So: wait for the flags, but do not be held hostage by them. A fresh day in
+   * imperfect order beats yesterday's day in perfect order.
+   */
+  const flagsLoading = useFlagsLoading();
 
   /**
    * Whether the plan on screen is the real one yet.
@@ -104,6 +117,8 @@ export function useWidgetSync({
    *
    * An empty result, an unloaded query and a failed one are three different
    * things, and only the first is worth publishing.
+   *
+   * Flags are the exception, for the reason on `flagsLoading` above.
    */
   const ready =
     enabled &&
@@ -113,7 +128,7 @@ export function useWidgetSync({
     !occurrencesLoading &&
     occurrencesError === null &&
     !planUnavailable &&
-    !flagsUnavailable;
+    !flagsLoading;
 
   /**
    * The same list the plan screen renders, filtered the same way.
