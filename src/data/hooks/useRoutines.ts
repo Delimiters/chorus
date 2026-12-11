@@ -18,7 +18,12 @@ import { useCallback, useMemo } from 'react';
 
 import type { CivilDate, DateWindow } from '@/core/civil/types';
 import { bucketSections, type DaySummary } from '@/core/routines/agenda';
-import { projectRoutineOccurrences, type RoutineOccurrence } from '@/core/routines/project';
+import {
+  projectRoutineOccurrences,
+  type RoutineCompletionInput,
+  type RoutineOccurrence,
+} from '@/core/routines/project';
+import type { CompletionInput } from '@/core/occurrence/types';
 import { useActiveHouseholdId, useUserId } from '@/stores/sessionStore';
 import {
   archiveRoutineItem,
@@ -221,7 +226,6 @@ export function useDeleteRoutineItem() {
 export function useReorderRoutine() {
   const householdId = useActiveHouseholdId();
   const queryClient = useQueryClient();
-  const invalidate = useInvalidateHousehold();
 
   return useMutation({
     mutationFn: ({ orderedIds }: { orderedIds: readonly string[] }) =>
@@ -253,7 +257,16 @@ export function useReorderRoutine() {
       for (const [key, data] of context?.snapshot ?? []) queryClient.setQueryData(key, data);
     },
 
-    onSettled: invalidate,
+    /*
+     * The routines prefix, which is the one this patched — not the whole
+     * household. A drag releases as fast as a finger lifts, and refetching
+     * every active query under the household on each release is what made
+     * reordering feel like it was asking permission.
+     */
+    onSettled: () => {
+      if (householdId === null) return;
+      void queryClient.invalidateQueries({ queryKey: qk.routines(householdId) });
+    },
   });
 }
 
@@ -284,23 +297,20 @@ export function useSetShareRoutine() {
  * completion invented for a day the chore was never due would distort the
  * expected-versus-actual figure the stats screen is built on.
  */
+interface ToggleRoutineInput {
+  readonly occurrence: RoutineOccurrence;
+  readonly complete: boolean;
+  readonly on: CivilDate;
+  readonly chore?: LinkedChoreTick | null;
+}
+
 export function useToggleRoutine() {
   const householdId = useActiveHouseholdId();
   const userId = useUserId();
-  const invalidate = useInvalidateHousehold();
+  const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async ({
-      occurrence,
-      complete,
-      on,
-      chore,
-    }: {
-      occurrence: RoutineOccurrence;
-      complete: boolean;
-      on: CivilDate;
-      chore?: LinkedChoreTick | null;
-    }) => {
+    mutationFn: async ({ occurrence, complete, on, chore }: ToggleRoutineInput) => {
       if (householdId === null || userId === null) throw new Error('Please sign in again.');
       if (complete) {
         await completeRoutine({
@@ -318,6 +328,122 @@ export function useToggleRoutine() {
         });
       }
     },
-    onSuccess: invalidate,
+
+    /**
+     * The box fills now, not when the server says so.
+     *
+     * This mutation had **no optimistic path at all** — `onSuccess: invalidate`
+     * and nothing else — so a routine tick sat unticked for a round trip to
+     * Supabase and then for a refetch of every active query under the household
+     * prefix. Jake: *"It seems like it waits for the server and it makes the
+     * whole thing really slow."* The chore checkbox had been optimistic since
+     * Phase 4; its twin was written later and the patch was simply never added.
+     *
+     * Safe for the same reason the chore one is: `unique (routine_item_id,
+     * occurrence_key)` makes the write idempotent, so a replay, a double tap
+     * and a retry all land on one row.
+     */
+    onMutate: async ({ occurrence, complete, on, chore }) => {
+      if (householdId === null || userId === null) return;
+
+      const routinePrefix = qk.routineCompletionsAll(householdId);
+      const chorePrefix = qk.completionsAll(householdId);
+
+      /*
+       * Cancel first, or a refetch already in flight resolves after the patch
+       * and puts the server's older answer back — which looks exactly like the
+       * tick being rejected.
+       */
+      await queryClient.cancelQueries({ queryKey: routinePrefix });
+      if (chore != null) await queryClient.cancelQueries({ queryKey: chorePrefix });
+
+      const snapshot = [
+        ...queryClient.getQueriesData({ queryKey: routinePrefix }),
+        ...(chore == null ? [] : queryClient.getQueriesData({ queryKey: chorePrefix })),
+      ];
+
+      queryClient.setQueriesData<readonly RoutineCompletionInput[]>(
+        { queryKey: routinePrefix },
+        (existing) => {
+          if (!Array.isArray(existing)) return existing;
+          const without = existing.filter(
+            (row) =>
+              !(
+                row.routineItemId === occurrence.itemId &&
+                row.occurrenceKey === occurrence.occurrenceKey
+              ),
+          );
+          if (!complete) return without;
+          return [
+            ...without,
+            {
+              routineItemId: occurrence.itemId,
+              occurrenceKey: occurrence.occurrenceKey,
+              // The day the write will use, so the optimistic drawing and the
+              // settled one agree.
+              completedOn: on,
+            },
+          ];
+        },
+      );
+
+      /**
+       * The linked chore, patched the same way — with one asymmetry.
+       *
+       * `tick_routine` inserts the chore completion `on conflict do nothing`,
+       * so ticking something your housemate already did is a no-op rather than
+       * an error. `untick_routine` deletes it **only** `where completed_by =
+       * auth.uid()`, deliberately: undoing their tick from your private routine
+       * screen, with no indication you did it, is the wrong default.
+       *
+       * So the un-tick patch has to carry the same condition. Without it the
+       * row vanished from the agenda the moment you un-ticked your routine
+       * item, the RPC left it alone, and the next refetch brought it back —
+       * a chore that un-ticked itself and then changed its mind.
+       */
+      if (chore != null) {
+        queryClient.setQueriesData<readonly CompletionInput[]>(
+          { queryKey: chorePrefix },
+          (existing) => {
+            if (!Array.isArray(existing)) return existing;
+            const mine = (row: CompletionInput) =>
+              row.occurrenceKey === chore.occurrenceKey && row.completedBy === userId;
+            const without = existing.filter((row) => !mine(row));
+            if (!complete) return without;
+            return [
+              ...without,
+              {
+                choreId: chore.choreId,
+                occurrenceKey: chore.occurrenceKey,
+                completedOn: on,
+                completedBy: userId,
+              },
+            ];
+          },
+        );
+      }
+
+      return { snapshot };
+    },
+
+    onError: (_error, _input, context) => {
+      for (const [key, data] of context?.snapshot ?? []) queryClient.setQueryData(key, data);
+    },
+
+    /**
+     * The two completion prefixes, and nothing else.
+     *
+     * Not awaited and not the household prefix — see the same note on
+     * `useToggleCompletion`. The chore one only when a chore was actually
+     * ticked: a routine item with no link due today writes one row in one
+     * table.
+     */
+    onSettled: (_data, _error, { chore }) => {
+      if (householdId === null) return;
+      void queryClient.invalidateQueries({ queryKey: qk.routineCompletionsAll(householdId) });
+      if (chore != null) {
+        void queryClient.invalidateQueries({ queryKey: qk.completionsAll(householdId) });
+      }
+    },
   });
 }

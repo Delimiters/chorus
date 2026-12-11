@@ -19,6 +19,7 @@ import { safeDayStart } from '@/core/civil/daybreak';
 import { useEffect, useMemo, useRef } from 'react';
 
 import type { PlannedReminder, ReminderPolicy } from '@/core/notify/plan';
+import { isEmptyDelta, reminderDelta } from '@/core/notify/reconcile';
 import { planAllReminders } from '@/core/notify/routines';
 import { useUserId } from '@/stores/sessionStore';
 import { localTransport, notificationsAvailable } from '../notifications';
@@ -110,8 +111,19 @@ export function useReminderSync({ policy, enabled = notificationsAvailable }: Op
     });
   }, [enabled, items, routines, today, userId, policy, dayStartsAtHour, insistChoreIds]);
 
-  /** The last plan actually written to the OS, so an identical one is skipped. */
-  const written = useRef<string>('');
+  /**
+   * The plan the OS queue actually holds, or null for "I do not know".
+   *
+   * It was a fingerprint string, used only to skip an identical replan. Holding
+   * the plan itself lets `reminderDelta` work out what changed, which turned
+   * one tick from a cancel-all plus sixty writes into a single cancellation.
+   *
+   * Null is load-bearing and means the queue may hold anything: on a cold
+   * start, and after a write that was overtaken half way through. Both produce
+   * a full rewrite, which is what bounds the drift between this record and the
+   * real queue to within one app session.
+   */
+  const written = useRef<readonly PlannedReminder[] | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   /**
    * Bumped on every attempt, so a slow reconcile that has been overtaken stops
@@ -129,33 +141,37 @@ export function useReminderSync({ policy, enabled = notificationsAvailable }: Op
     if (!enabled) return;
 
     /*
-     * `insistent` and `body` are in the fingerprint, not just the time.
+     * Every field the OS was told is in the comparison, not just the time.
      *
-     * Without them, turning the switch on for a chore whose ladder is entirely
-     * truncated by the cap changes nothing but the surviving step's loudness —
-     * the fingerprints match, `reconcile` is skipped, and the reminder stays
-     * silent until some unrelated change forces a write.
+     * `reminderDelta` compares `insistent` and `body` as well as the date and
+     * the hour, and both have been the bug before. Without `insistent`, turning
+     * the nag switch on for a chore whose ladder is entirely truncated by the
+     * cap changed nothing but the surviving step's loudness — the comparison
+     * matched, the write was skipped, and the reminder stayed silent until some
+     * unrelated change forced a replan.
      */
-    const fingerprint = plan
-      .map(
-        (r) =>
-          `${r.id}@${r.onDate}T${r.atTime}:${r.insistent === true ? 'loud' : 'quiet'}:${r.body}`,
-      )
-      .join('|');
-    if (fingerprint === written.current) return;
+    const delta = reminderDelta(written.current, plan);
+    if (isEmptyDelta(delta)) return;
 
     if (timer.current !== null) clearTimeout(timer.current);
     timer.current = setTimeout(() => {
       timer.current = null;
       const mine = (generation.current += 1);
       void (async () => {
-        if (plan.length > 0) {
+        if (delta.schedule.length > 0) {
           const allowed = await localTransport.ensurePermission();
           if (!allowed || mine !== generation.current) return;
         }
-        await localTransport.reconcile(plan, () => mine === generation.current);
+        const applied = await localTransport.apply(delta, () => mine === generation.current);
         if (mine !== generation.current) return;
-        written.current = fingerprint;
+        /*
+         * A half-applied delta leaves the queue in a state no plan describes,
+         * so the record goes back to "unknown" and the next pass rewrites
+         * everything. The old code recorded the fingerprint regardless, which
+         * on a blunt cancel-and-rewrite only cost a stale skip; against a diff
+         * it would mean never repairing the half-written queue.
+         */
+        written.current = applied ? plan : null;
       })();
     }, SETTLE_MS);
 

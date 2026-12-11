@@ -60,6 +60,14 @@ jest.mock('expo-notifications', () => ({
   requestPermissionsAsync: jest.fn(async () => ({ granted: true, canAskAgain: true })),
   scheduleNotificationAsync: jest.fn(async () => 'id'),
   cancelAllScheduledNotificationsAsync: jest.fn(async () => undefined),
+  /*
+   * Withdrawing one reminder by identifier, which is how the transport applies
+   * an ordinary delta — the whole-queue clear is now only for a cold start.
+   * Absent from this mock at first, which made `jest.spyOn` fail with
+   * "Property does not exist in the provided object" rather than anything about
+   * notifications.
+   */
+  cancelScheduledNotificationAsync: jest.fn(async () => undefined),
   setNotificationHandler: jest.fn(),
   SchedulableTriggerInputTypes: { DATE: 'date' },
 }));

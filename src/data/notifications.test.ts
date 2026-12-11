@@ -10,6 +10,7 @@
 
 import * as Notifications from 'expo-notifications';
 
+import { reminderDelta } from '@/core/notify/reconcile';
 import { fireAt, localTransport } from './notifications';
 
 describe('fireAt', () => {
@@ -62,9 +63,13 @@ describe('what reaches the operating system', () => {
    */
   const scheduled: { id: string; content: Record<string, unknown> }[] = [];
 
+  /** A whole plan written from nothing, which is what a cold start asks for. */
+  const freshPlan = (...plan: unknown[]) => reminderDelta(null, plan as never);
+
   beforeEach(() => {
     scheduled.length = 0;
     jest.spyOn(Notifications, 'cancelAllScheduledNotificationsAsync').mockResolvedValue();
+    jest.spyOn(Notifications, 'cancelScheduledNotificationAsync').mockResolvedValue();
     jest.spyOn(Notifications, 'scheduleNotificationAsync').mockImplementation(async (request) => {
       const r = request as unknown as { identifier: string; content: Record<string, unknown> };
       scheduled.push({ id: r.identifier, content: r.content });
@@ -86,7 +91,7 @@ describe('what reaches the operating system', () => {
   });
 
   it('asks for sound and Time Sensitive on a nagging reminder', async () => {
-    await localTransport.reconcile([reminder({ insistent: true })] as never);
+    await localTransport.apply(freshPlan(reminder({ insistent: true })));
 
     expect(scheduled).toHaveLength(1);
     expect(scheduled[0]?.content.sound).toBe('default');
@@ -100,7 +105,7 @@ describe('what reaches the operating system', () => {
      * too — it overrides the silent switch and needs Apple's approval, granted
      * to medical and safety apps.
      */
-    await localTransport.reconcile([reminder()] as never);
+    await localTransport.apply(freshPlan(reminder()));
 
     expect(scheduled).toHaveLength(1);
     expect(scheduled[0]?.content.sound).toBeUndefined();
@@ -115,14 +120,133 @@ describe('what reaches the operating system', () => {
      * each reminder carried its own. One shared fixture value is the whole
      * mechanism behind the vacuous tests listed in WHERE-THINGS-STAND.md.
      */
-    await localTransport.reconcile([
-      reminder({ id: 'a', choreId: 'dishes' }),
-      reminder({ id: 'b', choreId: 'litter', insistent: true }),
-    ] as never);
+    await localTransport.apply(
+      freshPlan(
+        reminder({ id: 'a', choreId: 'dishes' }),
+        reminder({ id: 'b', choreId: 'litter', insistent: true }),
+      ),
+    );
 
     expect(scheduled.map((s) => (s.content.data as { choreId: string }).choreId)).toEqual([
       'dishes',
       'litter',
     ]);
+  });
+});
+
+/**
+ * What one tick costs the operating system.
+ *
+ * This is the half of the change that the pure diff cannot prove: that the
+ * transport carries out a small delta with a small number of native calls, and
+ * in particular that it does **not** reach for `cancelAllScheduledNotifications`
+ * when it knows exactly which identifier to withdraw.
+ */
+describe('applying a delta rather than rewriting the queue', () => {
+  const scheduled: string[] = [];
+  const cancelled: string[] = [];
+  let clearedAll = 0;
+
+  beforeEach(() => {
+    scheduled.length = 0;
+    cancelled.length = 0;
+    clearedAll = 0;
+    jest
+      .spyOn(Notifications, 'cancelAllScheduledNotificationsAsync')
+      .mockImplementation(async () => {
+        clearedAll += 1;
+      });
+    jest
+      .spyOn(Notifications, 'cancelScheduledNotificationAsync')
+      .mockImplementation(async (id: string) => {
+        cancelled.push(id);
+      });
+    jest.spyOn(Notifications, 'scheduleNotificationAsync').mockImplementation(async (request) => {
+      const r = request as unknown as { identifier: string };
+      scheduled.push(r.identifier);
+      return r.identifier;
+    });
+  });
+
+  afterEach(() => jest.restoreAllMocks());
+
+  const reminder = (id: string, over: Record<string, unknown> = {}) =>
+    ({
+      id,
+      choreId: 'dishes',
+      title: 'Dishes',
+      body: 'due today',
+      onDate: '2099-01-01',
+      atTime: '09:00',
+      ...over,
+    }) as never;
+
+  it('ticking one chore costs one cancellation and no writes', async () => {
+    const before = [reminder('a'), reminder('b'), reminder('c')];
+    const applied = await localTransport.apply(
+      reminderDelta(before, [reminder('a'), reminder('c')]),
+    );
+
+    expect(applied).toBe(true);
+    expect(cancelled).toEqual(['b']);
+    expect(scheduled).toEqual([]);
+    // The whole point: the queue is not thrown away and rebuilt.
+    expect(clearedAll).toBe(0);
+  });
+
+  it('clears the queue only when the previous plan is unknown', async () => {
+    await localTransport.apply(reminderDelta(null, [reminder('a')]));
+    expect(clearedAll).toBe(1);
+    expect(scheduled).toEqual(['a']);
+    expect(cancelled).toEqual([]);
+  });
+
+  it('rewrites a reminder whose wording moved, without cancelling it first', async () => {
+    const applied = await localTransport.apply(
+      reminderDelta([reminder('a')], [reminder('a', { body: 'overdue' })]),
+    );
+    expect(applied).toBe(true);
+    expect(scheduled).toEqual(['a']);
+    expect(cancelled).toEqual([]);
+    expect(clearedAll).toBe(0);
+  });
+
+  it('drops a reminder whose time has already passed', async () => {
+    await localTransport.apply(reminderDelta(null, [reminder('past', { onDate: '2020-01-01' })]));
+    expect(scheduled).toEqual([]);
+  });
+
+  /**
+   * An overtaken run stops **and says so**.
+   *
+   * The return value is what tells `useReminders` its record of the queue is no
+   * longer trustworthy. Without it the hook would record a plan it had only
+   * half written and never repair it — which on the old cancel-and-rewrite cost
+   * one stale skip and against a diff would be permanent.
+   */
+  it('reports a run abandoned part-way through its cancellations', async () => {
+    const before = [reminder('a'), reminder('b'), reminder('c')];
+    let calls = 0;
+    const applied = await localTransport.apply(reminderDelta(before, []), () => {
+      calls += 1;
+      return calls <= 1;
+    });
+
+    expect(applied).toBe(false);
+    expect(cancelled).toEqual(['a']);
+  });
+
+  it('reports a run abandoned part-way through its writes', async () => {
+    let calls = 0;
+    const applied = await localTransport.apply(
+      reminderDelta([], [reminder('a'), reminder('b')]),
+      () => {
+        calls += 1;
+        return calls <= 1;
+      },
+    );
+
+    expect(applied).toBe(false);
+    expect(scheduled).toEqual(['a']);
   });
 });

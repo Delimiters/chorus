@@ -6,29 +6,50 @@
  * is a second implementation of `NotificationTransport` plus a database
  * trigger — not a change to any call site. See ADR-0005.
  *
- * The reconcile below is deliberately blunt: cancel everything, schedule the
- * plan. Diffing pending notifications against a plan is a page of code whose
- * failure mode is a reminder that fires for something already done, and the
- * whole queue is at most sixty entries.
+ * ## This used to be blunt on purpose, and now is not
+ *
+ * It was: cancel the whole queue, write the plan back. The reasoning was that
+ * diffing pending notifications against a plan is a page of code whose failure
+ * mode is a reminder that fires for something already done, and the queue is at
+ * most sixty entries.
+ *
+ * What that missed is how often it runs. Every tick changes the plan, so every
+ * tick was one cancel-all plus up to sixty awaited native calls — several
+ * hundred milliseconds of bridge traffic on the JS thread, 750ms after the tap.
+ * Ticking one chore needs one cancellation.
+ *
+ * The diff itself is `core/notify/reconcile.ts`, which is pure and compares two
+ * plans this codebase produced rather than reading the queue back out of iOS.
+ * That matters: a date trigger returns from `expo-notifications` reshaped as a
+ * calendar trigger, so comparing against the OS is a judgement call, and a
+ * wrong judgement is exactly the reminder-for-something-done failure above.
+ * This file only carries out the operations it is handed.
  */
 
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 
-import type { PlannedReminder } from '@/core/notify/plan';
+import type { ReminderDelta } from '@/core/notify/reconcile';
 
 export interface NotificationTransport {
   /** Ask, if we have not already. Returns whether we may post notifications. */
   ensurePermission: () => Promise<boolean>;
   /**
-   * Replace every pending reminder with this plan.
+   * Carries out one delta against the OS queue.
    *
-   * `stillCurrent` is checked between scheduling calls: this is a sequential
-   * loop over up to sixty native calls, and on a real device it can outlast the
-   * debounce that triggered it. A run that has been overtaken must stop rather
-   * than finish writing a plan that is already wrong.
+   * Returns whether the whole delta was applied. **False means the caller's
+   * record of the queue is no longer trustworthy** — the run was overtaken
+   * part-way through — and the caller must treat the queue as unknown so the
+   * next pass rewrites it from scratch. Reporting it is the whole reason this
+   * returns anything: an abandoned run previously left the hook believing it
+   * had written a plan it had only half written.
+   *
+   * `stillCurrent` is checked between calls: this is a sequential loop over
+   * native calls and on a real device it can outlast the debounce that
+   * triggered it. A run that has been overtaken must stop rather than finish
+   * writing a plan that is already wrong.
    */
-  reconcile: (plan: readonly PlannedReminder[], stillCurrent?: () => boolean) => Promise<void>;
+  apply: (delta: ReminderDelta, stillCurrent?: () => boolean) => Promise<boolean>;
   cancelAll: () => Promise<void>;
 }
 
@@ -65,13 +86,27 @@ async function ensurePermission(): Promise<boolean> {
 export const localTransport: NotificationTransport = {
   ensurePermission,
 
-  async reconcile(plan, stillCurrent) {
-    await Notifications.cancelAllScheduledNotificationsAsync();
-    if (plan.length === 0) return;
+  async apply(delta, stillCurrent) {
+    const overtaken = () => stillCurrent !== undefined && !stillCurrent();
+
+    if (delta.clearFirst) {
+      await Notifications.cancelAllScheduledNotificationsAsync();
+    } else {
+      for (const id of delta.cancel) {
+        if (overtaken()) return false;
+        /*
+         * One at a time, by identifier. Cancelling an identifier the queue does
+         * not hold is a no-op on both platforms, which is what makes this safe
+         * for a reminder the loop below skipped as already past: it is in the
+         * plan, it was never written, and withdrawing it asks nothing of iOS.
+         */
+        await Notifications.cancelScheduledNotificationAsync(id);
+      }
+    }
 
     const now = Date.now();
-    for (const reminder of plan) {
-      if (stillCurrent !== undefined && !stillCurrent()) return;
+    for (const reminder of delta.schedule) {
+      if (overtaken()) return false;
       const when = fireAt(reminder.onDate, reminder.atTime);
       // A reminder for 09:00 planned at 14:00 the same day is already past.
       // Scheduling it would fire immediately, which reads as a bug.
@@ -107,6 +142,8 @@ export const localTransport: NotificationTransport = {
         },
       });
     }
+
+    return true;
   },
 
   async cancelAll() {

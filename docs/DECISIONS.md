@@ -18,6 +18,67 @@ Newest first.
 
 ---
 
+## 2026-12-11 — Reversed: one invalidation for the whole household
+
+**Was:** every write and every realtime event invalidated `qk.household(id)` —
+the whole prefix. `queryKeys.ts` argued for it at length: *"a two-person
+household's entire dataset is a few kilobytes, and surgical patching is where
+realtime bugs live. Correctness over cleverness."*
+
+**Now:** a mutation invalidates only the keys holding rows it wrote, and the
+realtime channel maps each table to the keys it feeds
+(`src/data/realtimeKeys.ts`). The broad invalidation survives in two places
+only: coming back to the app, and re-joining a dropped channel.
+
+**Why:** about fifteen queries under that prefix are active at once on the Today
+tab, and `invalidateQueries` refetches every active match. So one tick of one
+checkbox was fifteen PostgREST round trips, then fifteen more when the write's
+own realtime echo arrived 250ms later, with the whole projection pipeline
+re-running on the phone's main thread each time. Jake: *"It seems like it waits
+for the server and it makes the whole thing really slow."* A completion writes
+one row in one table.
+
+**The old argument was about patching, and nothing here patches.** The map names
+keys to *refetch*. A wrong entry makes a screen stale until the next foreground;
+it cannot make it wrong, and `refetchOnWindowFocus` is the backstop.
+
+**What it cost:** two new ways to be wrong. A table with no mapping is now
+structurally impossible — `TABLES` is derived from the map's keys — and an
+unclassified query key fails `realtimeKeys.test.ts`, which enumerates `qk` at
+runtime and demands every factory be either covered or excused with a reason.
+That test caught `household_members → qk.routines` refetching a week of ticks
+because somebody's display name changed.
+
+Full write-up: `docs/decisions/a-tick-that-does-not-wait.md`.
+
+---
+
+## 2026-12-11 — Reversed: the blunt notification reconcile
+
+**Was:** `localTransport.reconcile` cancelled the entire OS notification queue
+and wrote the plan back. `notifications.ts` argued for it: *"diffing pending
+notifications against a plan is a page of code whose failure mode is a reminder
+that fires for something already done, and the whole queue is at most sixty
+entries."*
+
+**Now:** `core/notify/reconcile.ts` diffs the new plan against the last one the
+app wrote, and the transport carries out that delta. Ticking one chore costs one
+cancellation instead of a clear plus up to sixty awaited native calls.
+
+**Why:** the old reasoning never counted how often it ran. Every tick changes
+the plan, so every tick was several hundred milliseconds of unbroken bridge
+traffic on the JS thread, starting 750ms after the tap.
+
+**The named risk was real and is avoided differently.** The diff does *not* read
+the queue back from iOS — a date trigger returns reshaped as a calendar trigger,
+so "unchanged" would be a judgement call, and a wrong judgement is exactly the
+reminder-for-something-done failure. It compares two plans this codebase
+produced. When it cannot know what is queued — cold start, or a write overtaken
+part-way through — it says so and rewrites everything, which bounds drift to one
+app session.
+
+---
+
 ## 2026-09-29 — The plan recalculates on every open; removals are a shared fact
 
 **Was:** the plan filled itself once per device per day, gated by device-local

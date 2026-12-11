@@ -45,8 +45,11 @@ export const qk = {
    * different mutations and a removal must not invalidate the entries it just
    * finished rewriting.
    */
+  /** Every dismissals query, whatever its window. For invalidation by prefix. */
+  planDismissalsAll: (householdId: string) =>
+    [...qk.household(householdId), 'plan-dismissals'] as const,
   planDismissals: (householdId: string, from: string, to: string) =>
-    [...qk.household(householdId), 'plan-dismissals', from, to] as const,
+    [...qk.planDismissalsAll(householdId), from, to] as const,
   subtasks: (householdId: string) => [...qk.household(householdId), 'subtasks'] as const,
   /**
    * Every "ticks for these occurrences" query, whatever list it was keyed by.
@@ -60,8 +63,17 @@ export const qk = {
   subtaskTicksFor: (householdId: string, occurrenceKeys: readonly string[]) =>
     [...qk.subtasks(householdId), 'ticks-for', [...occurrenceKeys].sort()] as const,
   routines: (householdId: string) => [...qk.household(householdId), 'routines'] as const,
+  /**
+   * Every routine-item list, whatever it is filtered by.
+   *
+   * Distinct from `qk.routines`, which is the prefix over items *and* their
+   * completions — invalidating that to refresh the item list drags the
+   * completions with it, which is how a membership change ended up refetching
+   * a week of ticks.
+   */
+  routineListAll: (householdId: string) => [...qk.routines(householdId), 'list'] as const,
   routineList: (householdId: string, filters: Record<string, unknown>) =>
-    [...qk.routines(householdId), 'list', filters] as const,
+    [...qk.routineListAll(householdId), filters] as const,
   routineCompletionsAll: (householdId: string) =>
     [...qk.routines(householdId), 'completions'] as const,
   /** Windows are quantised to whole weeks, so paging a day does not refetch. */

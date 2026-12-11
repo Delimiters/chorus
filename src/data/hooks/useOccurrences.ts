@@ -622,9 +622,32 @@ export function useToggleCompletion() {
       }
     },
 
-    onSettled: async () => {
+    /**
+     * Completions, and nothing else — which is a narrowing, not a tidy-up.
+     *
+     * It was `qk.household(householdId)`. About fifteen queries sit under that
+     * prefix and are active at once on the Today tab, and `invalidateQueries`
+     * refetches every active match, so one tick cost fifteen PostgREST round
+     * trips — then fifteen more when this write's own realtime echo arrived
+     * 250ms later — and each resolution re-ran the whole projection pipeline on
+     * the phone's main thread. Jake: *"It seems like it waits for the server and
+     * it makes the whole thing really slow."*
+     *
+     * A completion writes exactly one row in `chore_completions`. Everything
+     * else the tick changes on screen — the agenda, the plan, the widget
+     * snapshot, the reminder queue — is *computed* from this cache and
+     * re-renders for free. Invalidating those keys as well would be the
+     * "second scheduler" mistake in cache form: asking the server to confirm
+     * something the server never knew.
+     *
+     * Not awaited, deliberately. Awaiting it kept the mutation `pending` until
+     * every refetch landed, which is what the widget's drain loop serialises
+     * on — so replaying four ticks made on the home screen took four times the
+     * refetch, in series, before any of them was acknowledged.
+     */
+    onSettled: () => {
       if (householdId === null) return;
-      await queryClient.invalidateQueries({ queryKey: qk.household(householdId) });
+      void queryClient.invalidateQueries({ queryKey: qk.completionsAll(householdId) });
     },
   });
 }

@@ -433,3 +433,106 @@ describe('an “everyone” chore when the roster read comes back empty', () => 
     expect(keys).toHaveLength(2);
   });
 });
+
+/**
+ * How much of the household one tick asks the server about.
+ *
+ * `onSettled` was `invalidateQueries({ queryKey: qk.household(householdId) })`.
+ * About fifteen queries sit under that prefix and are active at once on the
+ * Today tab, and `invalidateQueries` refetches every active match — so ticking
+ * one checkbox was fifteen PostgREST round trips, then fifteen more when the
+ * write's own realtime echo arrived 250ms later, with the whole projection
+ * pipeline re-running on each resolution. Jake: *"It seems like it waits for the
+ * server and it makes the whole thing really slow."*
+ *
+ * A completion writes one row in `chore_completions`. Everything else the tick
+ * changes on screen is computed from that cache and re-renders for free.
+ *
+ * Staleness is what is asserted rather than a refetch count: `invalidateQueries`
+ * marks every match invalidated whether or not it can refetch it, so it is the
+ * observable consequence of being in the blast radius — and the one that costs
+ * a round trip on the next render.
+ */
+describe('the blast radius of one tick', () => {
+  const seedNeighbours = (client: QueryClient) => {
+    client.setQueryData(qk.notes(HOUSEHOLD), ['a note']);
+    client.setQueryData(qk.subtasks(HOUSEHOLD), []);
+    client.setQueryData(qk.routineList(HOUSEHOLD, { archived: false }), { items: [] });
+    client.setQueryData(qk.flags(HOUSEHOLD), []);
+  };
+
+  const neighbours = (client: QueryClient) =>
+    (
+      [
+        ['notes', qk.notes(HOUSEHOLD)],
+        ['subtasks', qk.subtasks(HOUSEHOLD)],
+        ['routines', qk.routineList(HOUSEHOLD, { archived: false })],
+        ['flags', qk.flags(HOUSEHOLD)],
+        ['members', qk.members(HOUSEHOLD)],
+      ] as const
+    )
+      .filter(([, key]) => client.getQueryState(key)?.isInvalidated === true)
+      .map(([name]) => name);
+
+  it('invalidates the completions it wrote', async () => {
+    const { client, window, wrapper } = setup();
+    const { result } = renderHook(() => useToggleCompletion(), { wrapper });
+
+    await act(async () => {
+      result.current.mutate({ item, complete: true });
+    });
+
+    await waitFor(() =>
+      expect(
+        client.getQueryState(qk.completions(HOUSEHOLD, window.start, window.end))?.isInvalidated,
+      ).toBe(true),
+    );
+  });
+
+  it('leaves every other query in the household alone', async () => {
+    const { client, wrapper } = setup();
+    seedNeighbours(client);
+    const { result } = renderHook(() => useToggleCompletion(), { wrapper });
+
+    await act(async () => {
+      result.current.mutate({ item, complete: true });
+    });
+
+    await waitFor(() => expect(mockComplete).toHaveBeenCalledTimes(1));
+    expect(neighbours(client)).toEqual([]);
+  });
+
+  it('leaves them alone on an un-tick too', async () => {
+    const { client, wrapper } = setup();
+    seedNeighbours(client);
+    const { result } = renderHook(() => useToggleCompletion(), { wrapper });
+
+    await act(async () => {
+      result.current.mutate({ item, complete: false });
+    });
+
+    await waitFor(() => expect(mockUncomplete).toHaveBeenCalledTimes(1));
+    expect(neighbours(client)).toEqual([]);
+  });
+
+  /**
+   * The exceptions cache is the one that reads as if it ought to be refreshed
+   * and must not be. A tick does not create, move or clear an exception — and
+   * an earlier version of `onMutate` patched the exceptions query by the same
+   * filter it used for completions, which *removed* the reschedule for the very
+   * occurrence being ticked and made the row jump back to its original date.
+   */
+  it('does not touch exceptions', async () => {
+    const { client, window, wrapper } = setup();
+    const { result } = renderHook(() => useToggleCompletion(), { wrapper });
+
+    await act(async () => {
+      result.current.mutate({ item, complete: true });
+    });
+
+    await waitFor(() => expect(mockComplete).toHaveBeenCalledTimes(1));
+    const key = qk.exceptions(HOUSEHOLD, window.start, window.end);
+    expect(client.getQueryState(key)?.isInvalidated).toBeFalsy();
+    expect(client.getQueryData(key)).toEqual(EXCEPTIONS);
+  });
+});
