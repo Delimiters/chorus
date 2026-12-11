@@ -440,3 +440,40 @@ and was stating a guarantee the code does not make. The Swift `!visible.isEmpty`
 guard was an always-true term compiled into the binary; it is an `assert` now.
 And two comments corrected in round two survived uncorrected in the test files
 beside them.
+
+---
+
+# The thing none of the three rounds found: CI was red the whole time
+
+`npm run verify` returned 0 before every commit on this branch. GitHub's
+**Typecheck & lint** job failed on every one of them, and the PR could not be
+merged. Nobody looked, including three review rounds — because every round
+started from the diff and the local commands, and "is the build green" is not
+visible from either.
+
+The cause is a generated file that is git-ignored **by Expo's own
+instruction**. `expo-env.d.ts` contains one line:
+
+```
+/// <reference types="expo/types" />
+```
+
+and `expo/types/react-native-web.d.ts` is what adds `hovered` to
+`PressableStateCallbackType` — the hover affordance the side rail and the chore
+table are built on. The file exists on every machine that has ever run the app
+and on no CI runner, so `tsc` was reading a different set of types in the two
+places. Reproducing it locally took one `mv`.
+
+**The reference now lives in `types/expo-web.d.ts`, which is committed**, and a
+test asserts it is there, because the failure is invisible from the machine
+that causes it.
+
+Two rules out of this, both more general than the bug:
+
+- **A green local `verify` is not a green build.** Check the actual CI run
+  before claiming a change is done. Local toolchains differ from clean ones by
+  construction, and this project's `.gitignore` guarantees at least one such
+  difference.
+- **A generated file that is git-ignored is a difference between machines, not
+  a convenience.** When something in it is load-bearing for a type check or a
+  build, the load-bearing part belongs in a tracked file.
