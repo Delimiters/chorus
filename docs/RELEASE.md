@@ -269,6 +269,50 @@ That points at soft-deleting the membership and keeping the completion rows,
 which is a schema change and a rethink of what `completed_by` means when the
 person is gone. It deserves its own phase.
 
+## The website
+
+**There is no auto-deploy.** No Vercel git integration, no deploy workflow in
+`.github/`. Merging to `main` changes nothing about what is live at
+<https://chorus-home.vercel.app> until somebody runs the command below. That is
+worth knowing before telling anybody a web fix has shipped — it took a session
+and a half for anyone to notice, and in the meantime `main` and the live site
+disagreed.
+
+```bash
+git checkout main && git pull         # deploy what is merged, not your branch
+npx vercel deploy --prod --archive=tgz --yes
+```
+
+`--archive=tgz` because the export is thousands of small files and uploading
+them individually times out. `--prod` is what serves the aliased domain; a
+preview deployment is behind Deployment Protection and will 401 for Emily.
+
+The project is already linked — `.vercel/project.json` is committed — so no
+`vercel link` step. `chorus-home.vercel.app` is a **domain on the project**
+(`vercel domains add`), not a per-deployment alias, so a production deploy
+picks it up with no aliasing step. An alias alone pins one deployment and goes
+stale.
+
+### Verify afterwards, by asking the real thing
+
+Vercel's routing is the half no local server reproduces: `http-server` resolves
+`/chores` → `chores.html` by itself and `serve -s` rewrites everything to
+`index.html`, so both reported 200 for routes the live site 404'd. Curl the
+deployment:
+
+```bash
+for p in / /chores /house /notes /upcoming /settings /categories /chart /stats \
+         /chore/new /note/new /category/new /routine/new \
+         /sign-in /sign-up /welcome /create-household /join-household; do
+  printf '%s %s\n' "$(curl -s -o /dev/null -w '%{http_code}' \
+    "https://chorus-home.vercel.app$p")" "$p"
+done
+```
+
+Every one must be 200. `/today`, `/plan` and `/routines` are **not** routes —
+Today is `/`, and Routines is a segmented control on it — so a 404 there is
+correct rather than a regression.
+
 ## Version numbering
 
 `eas.json` sets `appVersionSource: remote` and `autoIncrement` on the production
