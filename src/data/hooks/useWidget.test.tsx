@@ -15,7 +15,7 @@ import type { ReactNode } from 'react';
 
 import type { AgendaItem } from '@/core/occurrence/agenda';
 import type { PlanEntry } from '@/core/plan/plan';
-import type { ActivityState, WidgetSnapshot } from '@/core/widget/snapshot';
+import { recorder } from '../__testing__/widgetRecorder';
 import type { WidgetTransport } from '../widget';
 import { useWidgetSync } from './useWidget';
 
@@ -159,64 +159,6 @@ const entry = (
   position,
   addedBy,
 });
-
-interface Recorder extends WidgetTransport {
-  readonly published: WidgetSnapshot[];
-  readonly shown: ActivityState[];
-  readonly ended: number[];
-  pending: string[];
-  unticks: string[];
-  /** The most ActivityKit calls ever in flight at once. Must stay 1. */
-  maxConcurrent: number;
-}
-
-const recorder = (): Recorder => {
-  const published: WidgetSnapshot[] = [];
-  const shown: ActivityState[] = [];
-  const ended: number[] = [];
-  let inFlight = 0;
-  const self: Recorder = {
-    published,
-    shown,
-    ended,
-    pending: [],
-    unticks: [],
-    maxConcurrent: 0,
-    publish(snapshot) {
-      published.push(snapshot);
-      return true;
-    },
-    acknowledgeTicks(keys) {
-      self.pending = self.pending.filter((key) => !keys.includes(key));
-    },
-    async showActivity(_day, state) {
-      inFlight += 1;
-      self.maxConcurrent = Math.max(self.maxConcurrent, inFlight);
-      await Promise.resolve();
-      shown.push(state);
-      inFlight -= 1;
-      return true;
-    },
-    async endActivity() {
-      inFlight += 1;
-      self.maxConcurrent = Math.max(self.maxConcurrent, inFlight);
-      await Promise.resolve();
-      ended.push(ended.length);
-      inFlight -= 1;
-      return true;
-    },
-    pendingTicks() {
-      return self.pending;
-    },
-    pendingUnticks() {
-      return self.unticks;
-    },
-    acknowledgeUnticks(keys) {
-      self.unticks = self.unticks.filter((key) => !keys.includes(key));
-    },
-  };
-  return self;
-};
 
 const wrapper = ({ children }: { children: ReactNode }) => (
   <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>

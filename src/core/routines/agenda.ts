@@ -43,6 +43,14 @@ export interface DaySummary {
 /**
  * Within a bucket: what you put first, then clock order, then title.
  *
+ * Exported because the home-screen widget's snapshot has to list the day in the
+ * same order the screen does, and a second comparator with its own idea of
+ * precedence is how two views of one list end up disagreeing. Note it is the
+ * *comparator* that is shared, not the result: `core/widget/routineSnapshot.ts`
+ * orders the projector's own output with it rather than reading
+ * `bucketSections`' output, which would be deriving one view from another —
+ * the `useOccurrences.ts:152` mistake.
+ *
  * A hand-placed item beats the clock, because the sequence somebody dragged
  * into place is a statement about the order they do things — which is exactly
  * what a time of day fails to express for the untimed majority.
@@ -52,7 +60,7 @@ export interface DaySummary {
  * renders. `Infinity` for an unplaced item is what puts it after the placed
  * ones while still letting the fall-through decide among its own kind.
  */
-function byOrder(a: RoutineOccurrence, b: RoutineOccurrence): number {
+export function compareRoutineOrder(a: RoutineOccurrence, b: RoutineOccurrence): number {
   return (
     (a.position ?? Infinity) - (b.position ?? Infinity) ||
     a.sortKey - b.sortKey ||
@@ -75,7 +83,7 @@ export function bucketSections(
 
   for (const bucket of BUCKETS) {
     const inBucket = forDay.filter((occ) => occ.bucket === bucket);
-    const mine = inBucket.filter((occ) => occ.ownerId === userId).sort(byOrder);
+    const mine = inBucket.filter((occ) => occ.ownerId === userId).sort(compareRoutineOrder);
 
     const theirs: PersonRoutine[] = [];
     if (options.showOthers) {
@@ -89,7 +97,7 @@ export function bucketSections(
       // Sorted by owner id so the order is stable across renders; the screen
       // shows names, which it resolves itself.
       for (const [ownerId, items] of [...owners.entries()].sort(([a], [b]) => a.localeCompare(b))) {
-        theirs.push({ ownerId, items: [...items].sort(byOrder) });
+        theirs.push({ ownerId, items: [...items].sort(compareRoutineOrder) });
       }
     }
 

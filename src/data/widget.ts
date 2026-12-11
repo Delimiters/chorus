@@ -16,6 +16,7 @@
 import { Platform } from 'react-native';
 
 import type { ActivityState, WidgetSnapshot } from '@/core/widget/snapshot';
+import type { RoutineWidgetSnapshot } from '@/core/widget/routineSnapshot';
 /*
  * A relative path, not an alias. A local Expo module is not a package, and
  * `@/*` only covers `src/`; adding a third alias for one import would mean
@@ -25,8 +26,17 @@ import type { ActivityState, WidgetSnapshot } from '@/core/widget/snapshot';
 import bridge from '../../modules/widget-bridge';
 
 export interface WidgetTransport {
-  /** Writes the snapshot and asks the widget to redraw. */
+  /** Writes the chore snapshot and asks the widgets to redraw. */
   publish(snapshot: WidgetSnapshot): boolean;
+  /**
+   * Writes the routine snapshot and asks the widgets to redraw.
+   *
+   * Its own call rather than one `publish` taking both, because the two change
+   * independently: ticking a chore moves one file and ticking a routine item
+   * moves the other, and writing both every time would double the file traffic
+   * and the reloads for no gain.
+   */
+  publishRoutine(snapshot: RoutineWidgetSnapshot): boolean;
   /** Shows or updates the persistent card. */
   showActivity(day: string, state: ActivityState): Promise<boolean>;
   /** Removes the persistent card. */
@@ -42,6 +52,19 @@ export interface WidgetTransport {
   pendingTicks(): readonly string[];
   /** Forgets the keys now safely written down. */
   acknowledgeTicks(keys: readonly string[]): void;
+  /**
+   * Ticks made on the routine widget. Same two-call protocol, own queue.
+   *
+   * Own queue because the app replays these through `useToggleRoutine`, which
+   * also completes a linked chore when there is one. Sharing the chore queue
+   * would mean deciding what each key named by looking it up in a list that may
+   * not have loaded — the exact mechanism that once discarded every tick made
+   * before the app was opened.
+   */
+  pendingRoutineTicks(): readonly string[];
+  acknowledgeRoutineTicks(keys: readonly string[]): void;
+  pendingRoutineUnticks(): readonly string[];
+  acknowledgeRoutineUnticks(keys: readonly string[]): void;
   /**
    * Un-ticks made from the home screen.
    *
@@ -68,6 +91,13 @@ export const nativeWidget: WidgetTransport = {
      * file that did not change spends one of the ~40–70 reloads iOS budgets
      * per day for nothing.
      */
+    if (written) bridge.reloadTimelines();
+    return written;
+  },
+
+  publishRoutine(snapshot) {
+    if (bridge === null) return false;
+    const written = bridge.writeRoutineSnapshot(JSON.stringify(snapshot));
     if (written) bridge.reloadTimelines();
     return written;
   },
@@ -108,5 +138,25 @@ export const nativeWidget: WidgetTransport = {
   acknowledgeUnticks(keys) {
     if (bridge === null || keys.length === 0) return;
     bridge.acknowledgeUnticks(keys);
+  },
+
+  pendingRoutineTicks() {
+    if (bridge === null) return [];
+    return bridge.pendingRoutineTicks();
+  },
+
+  acknowledgeRoutineTicks(keys) {
+    if (bridge === null || keys.length === 0) return;
+    bridge.acknowledgeRoutineTicks(keys);
+  },
+
+  pendingRoutineUnticks() {
+    if (bridge === null) return [];
+    return bridge.pendingRoutineUnticks();
+  },
+
+  acknowledgeRoutineUnticks(keys) {
+    if (bridge === null || keys.length === 0) return;
+    bridge.acknowledgeRoutineUnticks(keys);
   },
 };

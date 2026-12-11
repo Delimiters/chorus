@@ -13,6 +13,7 @@ import { useEffect } from 'react';
 import { useBootstrapHousehold } from '@/data/hooks/useHousehold';
 import { useRealtimeHousehold } from '@/data/hooks/useRealtime';
 import { useReminderSync } from '@/data/hooks/useReminders';
+import { useRoutineWidgetSync } from '@/data/hooks/useRoutineWidget';
 import { useWidgetSync } from '@/data/hooks/useWidget';
 import { usePushRegistration } from '@/data/hooks/usePushRegistration';
 import { useReminderPolicy, useReminderStore } from '@/stores/reminderStore';
@@ -87,6 +88,15 @@ export default function AppLayout() {
    * Today.
    */
   useWidgetSync();
+  /*
+   * The routine widget, separately.
+   *
+   * Two hooks rather than one, because the two snapshots change independently:
+   * folding them together would rewrite both files on either tick and ask
+   * WidgetKit to redraw a widget whose content had not moved. iOS budgets
+   * roughly 40-70 reloads a day across all of an app's widgets.
+   */
+  useRoutineWidgetSync();
 
   if (status === 'loading') return <LoadingState />;
   if (status === 'signedOut') return <Redirect href="/sign-in" />;

@@ -9,8 +9,14 @@
 import { requireOptionalNativeModule } from 'expo-modules-core';
 
 export interface WidgetBridge {
-  /** Writes the snapshot into the App Group container. False if it could not. */
+  /** Writes the chore snapshot into the App Group container. False if it could not. */
   writeSnapshot(json: string): boolean;
+  /**
+   * Writes the routine widget's snapshot. A separate file in the same
+   * container, so a chore tick does not rewrite the routine's bytes and spend
+   * one of the day's WidgetKit reloads on a widget that has not changed.
+   */
+  writeRoutineSnapshot(json: string): boolean;
   /** Asks every placed widget to rebuild. */
   reloadTimelines(): void;
   /** The ticks made from the home screen. Does not clear them. */
@@ -21,6 +27,18 @@ export interface WidgetBridge {
   pendingUnticks(): string[];
   /** Forgets the given un-ticks. */
   acknowledgeUnticks(keys: readonly string[]): void;
+  /**
+   * The routine widget's own queues.
+   *
+   * Separate from the chore ones because the app replays each through a
+   * different mutation — and a routine tick may complete a linked chore in the
+   * same transaction. One queue would mean guessing what each key named, and
+   * the only way to guess is a lookup in a list that may not have loaded yet.
+   */
+  pendingRoutineTicks(): string[];
+  acknowledgeRoutineTicks(keys: readonly string[]): void;
+  pendingRoutineUnticks(): string[];
+  acknowledgeRoutineUnticks(keys: readonly string[]): void;
   /** Starts the activity, or updates the one already running for `day`. */
   showActivity(
     day: string,
