@@ -122,7 +122,12 @@ Ordered roughly by expected value.
   membership landed, the APNs key is uploaded, and a `pg_net` call from a
   trigger tells the other phone about completions, new chores, changes to your
   day, and notes. See `docs/CHORE-CHART.md` for the note half.
-- **Home screen widget.** Today's chores at a glance. Needs a native build.
+- ~~**Home screen widget.**~~ **Shipped.** Two of them: today's plan, and your
+  personal routine. Each reads its own projection from the shared App Group,
+  each ticks and un-ticks from the home screen through an App Intent, and the
+  app replays the taps through the real mutations on its next launch. See
+  `docs/decisions/the-widget-you-can-undo-on.md` and
+  `docs/decisions/a-widget-for-your-routine.md`.
 - **Chore templates.** "Add a starter set" during onboarding.
 - **Multi-household.** The schema already supports it; only the UI assumes one.
 - **Android polish.** The app is cross-platform by construction but has only
