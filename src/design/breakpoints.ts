@@ -56,6 +56,9 @@ const FLEX_TOTAL = Object.values(COLUMN_FLEX).reduce((sum, flex) => sum + flex, 
 export const SCHEDULE_FLEX_SHARE = COLUMN_FLEX.schedule / FLEX_TOTAL;
 export const COLUMNS_MIN = Math.ceil(SCHEDULE_MIN / SCHEDULE_FLEX_SHARE);
 
+/** The owner stripe down a table row's left edge. `ChoresTable` draws it. */
+export const INK_STRIPE = 3;
+
 /**
  * Everything between the window edge and the first column of text.
  *
@@ -74,8 +77,6 @@ export const COLUMNS_MIN = Math.ceil(SCHEDULE_MIN / SCHEDULE_FLEX_SHARE);
  * Written as the sum of the real tokens, so that raising `space.lg` or
  * `MIN_TARGET` moves the breakpoint instead of quietly squeezing the columns.
  */
-/** The owner stripe down a table row's left edge. `ChoresTable` draws it. */
-export const INK_STRIPE = 3;
 export const TABLE_CHROME = 2 * space.lg + 2 * space.md + INK_STRIPE + MIN_TARGET + 4 * space.md;
 
 /** What the content column needs: the columns, plus the chrome around them. */
@@ -192,15 +193,22 @@ export function useIsWeb(): boolean {
  * Native proper does not support, which is why the whole thing is behind
  * `web` rather than applied unconditionally.
  */
+export interface ColumnStyle {
+  readonly backgroundColor: string;
+  readonly width?: '100%';
+  readonly maxWidth?: number;
+  readonly marginHorizontal?: 'auto';
+}
+
 export function columnContentStyle(
   paper: string,
   { web, max }: { web: boolean; max: number },
-): { backgroundColor: string } {
+): ColumnStyle {
   if (!web) return { backgroundColor: paper };
   return {
     backgroundColor: paper,
     width: '100%',
     maxWidth: max,
     marginHorizontal: 'auto',
-  } as { backgroundColor: string };
+  };
 }

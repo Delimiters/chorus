@@ -325,19 +325,22 @@ struct ChorusWidgetView: View {
         var visible = Array(rows.prefix(shown))
         guard let held = entry.holding,
               !visible.contains(where: { $0.id == held }),
-              let row = rows.first(where: { $0.id == held }),
-              /*
-               `visibleRows` returns `max(1, …)` on both paths and the caller
-               only renders when `candidates` is non-empty, so this is always
-               true. It is written as a condition rather than an
-               `if visible.isEmpty { return [row] }` arm because that arm was
-               dead *and* dishonest: it would have shown one row while the
-               footer went on printing "+N more" for all of them,
-               double-counting the held row. The swap below keeps the count
-               right — one in, one out.
-               */
-              !visible.isEmpty
+              let row = rows.first(where: { $0.id == held })
         else { return visible }
+
+        /*
+         `visibleRows` returns `max(1, …)` on both paths and the caller only
+         renders when `candidates` is non-empty, so `prefix` is never empty
+         here. Asserted rather than handled: an earlier version had an
+         `if visible.isEmpty { return [row] }` arm, which was dead *and*
+         dishonest — it would have shown one row while the footer went on
+         printing "+N more" for all of them, double-counting the held row. A
+         later version folded the same test into the `guard`, which is an
+         always-true term compiled into the binary and reads as control flow
+         somebody has to re-derive. The swap below keeps the count right: one
+         row in, one row out.
+         */
+        assert(!visible.isEmpty, "windowed() called with no visible rows")
 
         visible[visible.count - 1] = row
         return visible

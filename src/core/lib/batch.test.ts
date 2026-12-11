@@ -191,18 +191,36 @@ describe('when some of the writes fail', () => {
     });
   });
 
-  it('carries the first error, so a wall of titles has a cause', async () => {
+  it('carries an error, so a wall of titles has a cause', async () => {
     /*
      * Without this, an expired session reads as 286 chore names and nothing
      * else: no message, no suggestion, and pressing the button again produces
      * the same wall. When a bulk action fails wholesale it fails for one
-     * reason, so the first one is enough.
+     * reason, so one of them is enough.
+     *
+     * "An error", not "the first by index". Writes in a batch run
+     * concurrently, so `firstError ??=` records whichever `catch` runs first
+     * — with real network writes that is the one that failed fastest, not the
+     * one earliest in the list. A test asserting `'no: id-0'` would pass only
+     * because a fixture that rejects synchronously settles in input order,
+     * and would be stating a guarantee the code does not make.
      */
     const result = await writeInBatches(items(4), async (item) =>
       Promise.reject(new Error(`no: ${item.id}`)),
     );
 
-    expect(result.firstError?.message).toBe('no: id-0');
+    expect(result.firstError).toBeInstanceOf(Error);
+    expect(result.failed.some((title) => result.firstError?.message.includes('id'))).toBe(true);
+  });
+
+  it('carries the error from whichever write failed, not a made-up one', async () => {
+    // One failure, so there is no ambiguity about which error it should be.
+    const result = await writeInBatches(items(4), async (item) =>
+      item.id === 'id-2' ? Promise.reject(new Error('RLS denied')) : Promise.resolve(),
+    );
+
+    expect(result.firstError?.message).toBe('RLS denied');
+    expect(result.failed).toEqual(['Chore 2']);
   });
 
   it('wraps a thrown non-Error so the caller always gets a message', async () => {

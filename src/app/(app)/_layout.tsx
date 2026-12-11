@@ -17,13 +17,7 @@ import { useWidgetSync } from '@/data/hooks/useWidget';
 import { usePushRegistration } from '@/data/hooks/usePushRegistration';
 import { useReminderPolicy, useReminderStore } from '@/stores/reminderStore';
 import { LoadingState } from '@/design/components';
-import {
-  columnContentStyle,
-  CONTENT_MAX,
-  EDITOR_MAX,
-  useIsDesktop,
-  useIsWeb,
-} from '@/design/breakpoints';
+import { columnContentStyle, CONTENT_MAX, useIsDesktop, useIsWeb } from '@/design/breakpoints';
 import { Sidebar } from '@/features/shell/Sidebar';
 import { View } from 'react-native';
 import { useNoteBadge } from '@/features/notes/useUnseenNotes';
@@ -32,23 +26,6 @@ import { useActiveHouseholdId, useAuthStatus } from '@/stores/sessionStore';
 import { useViewStore } from '@/stores/viewStore';
 import { useNoteSeenStore } from '@/stores/noteSeenStore';
 import { useRoutineStore } from '@/stores/routineStore';
-
-/**
- * The screens in this group that are forms rather than lists.
- *
- * Kept beside the layout that applies it, because `contentStyle` is a
- * stack-wide option and this is the only place that can narrow one screen.
- */
-const EDITOR_ROUTES = [
-  'chore/new',
-  'chore/[id]',
-  'note/new',
-  'note/[id]',
-  'category/new',
-  'category/[id]',
-  'routine/new',
-  'routine/[id]',
-] as const;
 
 export default function AppLayout() {
   const status = useAuthStatus();
@@ -132,31 +109,7 @@ export default function AppLayout() {
          */
         contentStyle: columnContentStyle(colors.paper, { web: desktop, max: CONTENT_MAX }),
       }}
-    >
-      {/*
-        The editors are forms, and a form wants a much narrower column than a
-        table does.
-        
-        `FORM_MAX` was introduced for the sign-in screen and applied only
-        there, which fixed the screen used twice ever and left the chore
-        editor — used every day — running its single column of labelled fields
-        1040pt wide. `EDITOR_MAX` rather than `FORM_MAX` because an editor is
-        a different shape from a sign-in box: at 420 the twenty-odd category
-        chips wrapped onto seven rows where they had taken three.
-        
-        Listed per route because `contentStyle` is a stack-wide option and
-        these are the only screens in the group that are forms.
-      */}
-      {EDITOR_ROUTES.map((name) => (
-        <Stack.Screen
-          key={name}
-          name={name}
-          options={{
-            contentStyle: columnContentStyle(colors.paper, { web: desktop, max: EDITOR_MAX }),
-          }}
-        />
-      ))}
-    </Stack>
+    />
   );
 
   /*

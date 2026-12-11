@@ -137,7 +137,9 @@ index-aligned failure pass — had no test anywhere. It exists *because* the loo
 of `mutate()` it replaced lost every error but the last, so an untested
 replacement is not much of a trade.
 
-It moved to `src/core/chore/batch.ts`, pure and taking the write as a callback,
+It moved to `src/core/lib/batch.ts` (`core/chore` at first, which was where the
+extraction happened rather than where it belonged), pure and taking the write
+as a callback,
 with twelve tests: the non-multiple-of-batch-size tail, concurrency actually
 being concurrent, concurrency actually being bounded, every failure reported
 rather than the last.
@@ -334,3 +336,107 @@ shared deep link. Fair as a reading of the repo, and already settled in
 practice: all four dynamic routes have been curled against the live deployment
 on every deploy since, and return 200. `cleanUrls` does apply to rewrite
 destinations.
+
+---
+
+# Round three: the fixes for round two
+
+Fifteen more findings. Three were defects introduced by round two's fixes, and
+one of those — the Restore path — was a trap worse than the bug it replaced.
+This is the pattern the re-review rule exists for, and it has now held on three
+consecutive rounds.
+
+## The bulk bar, wrong three different ways
+
+Worth writing down in full, because each fix was a reasonable response to the
+previous failure and two of them were worse.
+
+1. **Clear the selection on press.** `disabled={busy}` is unreachable — the bar
+   unmounts before `busy` can be observed — so a bulk archive of 286 runs for
+   several seconds with no feedback at all.
+2. **Keep an `inFlight` count, cleared on a `busy` → false transition.** A
+   mutation that resolves before react-query's `notifyManager` macrotask is
+   never observed as pending, so the transition never happens and the bar stays
+   mounted for ever reading "0 selected" with a live Archive button.
+3. **Hold the selection until the writes land.** Breaks on Restore, which
+   requires "Show archived" — the restored rows stay in `rows`, stay selected,
+   `allArchived` flips to false, and an **Archive** button appears in the exact
+   pixel the Restore button occupied. One more click re-archives everything you
+   just restored.
+
+**What works is clearing on press and rendering the bar from `busy ||
+actionable.length > 0`.** Both are plain props; nothing watches for an edge. If
+`busy` is never observed, the bar simply does not appear — a missing spinner
+rather than a trap. The retry-after-partial-failure that version 3 was reaching
+for is a real want, but not at the price of an action that flips under your
+finger.
+
+## A fix that made every row's hit area overlap its neighbour's
+
+Round two gave the Someday tick the same negative margin `TARGET` uses, so the
+44pt hit area would not inflate a 38pt row. That is right for one control and
+wrong for a row of them: 44 − 38 = **6pt of overlap between every pair of
+neighbours**, with the later sibling winning hit testing. Clicking the bottom
+few points of a row opened the chore *below* it, and in the Schedule column
+ticked the row below off. The title spans four of the row's ten flex units, so
+the mis-targeting band was most of the width.
+
+**The row is simply tall enough now** — `paddingVertical: space.md` makes it
+46pt — and both negative margins are gone. A hit area that fits inside its row
+cannot overlap anything.
+
+## Dead code with a confident comment
+
+Round two added `stopPropagation` to the chore title on the theory that
+react-native-web dispatches a bubbling DOM click, so the title would push the
+same screen twice. It does not: RNW negotiates the press through the responder
+system and stops at the innermost Pressable. The proof was already in the app —
+the selection checkbox has been nested the same way since the table was written
+and has never navigated — and it was checked against the deployed site, where a
+title click adds exactly one history entry.
+
+So the cast was dead code explained by a paragraph asserting something false,
+which in a codebase nobody reads the source of is worse than no code at all.
+Both are gone, and three tests now pin the behaviour it was guessing about: the
+tick ticks without navigating, the checkbox selects without navigating, and the
+title opens the chore exactly once.
+
+## A guard with a hole the shape of the thing it guards
+
+Round two's `Number.isFinite(concurrency) ? … : fallback` closed the `NaN`
+silent-loss hole and opened it again, because `fallback` was a new parameter
+and nothing validated *it*: `writeInBatches(items, write, NaN, 0)` loops for
+ever, and `(…, NaN, NaN)` writes nothing and reports success. Nothing in the
+repo passed a fourth argument. The parameter is gone and the constant is used
+directly.
+
+## The second hand-written list, one round after the first
+
+Round two applied the editor width with eight `<Stack.Screen>` declarations and
+a hand-written `EDITOR_ROUTES` — a second copy of something the filesystem
+already says, which is precisely the defect the rail's route table had and which
+`Sidebar.test.tsx` fixed by reading the directory. It also had two problems of
+its own: expo-router hoists declared screens to the front of the route list, so
+`chore/new` became the stack's initial route (a reset or `popToTop` would land
+on the new-chore form), and the style was keyed off `desktop` rather than `web`,
+so it did nothing between 640 and 1083pt — a half-screen browser window, which
+is inside the range the bug was about.
+
+**A `FormColumn` component the editor routes opt into replaces all of it.** No
+router semantics touched, keyed off `useIsWeb()`, and the list is now the
+directory: `FormColumn.test.tsx` reads `src/app/(app)/{chore,note,category,
+routine}` and fails for any route file that does not use it.
+
+## Everything else
+
+`columnContentStyle` — introduced to kill three drifting copies — had no test
+and a return type cast to `{ backgroundColor: string }`, so deleting `maxWidth`
+would have typechecked and uncapped every form. It has a real interface and
+three tests. The DONE header segment was fixed with no test. The table's router
+mock returned a fresh `jest.fn()` per render, so no test in that file could
+observe navigation. `firstError` is first-by-*time*, not by index — the test
+asserting `'no: id-0'` passed only because the fixture rejected synchronously,
+and was stating a guarantee the code does not make. The Swift `!visible.isEmpty`
+guard was an always-true term compiled into the binary; it is an `assert` now.
+And two comments corrected in round two survived uncorrected in the test files
+beside them.

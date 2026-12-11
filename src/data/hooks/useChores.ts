@@ -214,7 +214,7 @@ export function useArchiveChore() {
  * no second endpoint to drift — run a few at a time, invalidating **once** at
  * the end, and returning what failed so the caller can say so.
  *
- * The batching itself lives in `core/chore/batch` rather than here, because
+ * The batching itself lives in `core/lib/batch` rather than here, because
  * for one review round it was an inline loop with a `Promise.allSettled` and
  * an index-aligned failure pass, and no test in the repo touched any of it.
  * `ChoresScreen.test.tsx` stubs this hook out and `ChoresTable.test.tsx`

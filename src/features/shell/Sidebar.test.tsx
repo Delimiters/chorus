@@ -121,9 +121,9 @@ describe('the rail rows as hit areas', () => {
   /*
    * 15pt of text plus `space.sm` either side is 31 — under the standing 44,
    * and `tapTargets.test.ts` could not see it because the row wrote no
-   * `minHeight` at all. A rail is a pointer affordance, but "web" is not "has
-   * a mouse": an iPad in Safari reports `Platform.OS === 'web'` at 1024pt
-   * landscape and lands in this layout with a thumb.
+   * `minHeight` at all. A rail is a pointer affordance, but web is not the
+   * same as a mouse: a large iPad in Safari clears `DESKTOP_MIN` in landscape
+   * and lands here with a thumb.
    */
   it.each(['Today', 'All chores', 'Settings'])('%s is at least MIN_TARGET tall', (label) => {
     mockPath = '/';

@@ -16,7 +16,16 @@ import { ThemeProvider } from '@/design/theme';
 import { MIN_TARGET } from '@/design/tokens';
 import { buildRows, ChoresTable } from './ChoresTable';
 
-jest.mock('expo-router', () => ({ useRouter: () => ({ push: jest.fn() }) }));
+/*
+ * One `push`, not a fresh `jest.fn()` per render.
+ *
+ * The first version returned a new mock from every `useRouter()` call, so no
+ * test in this file could observe navigation at all — including the one thing
+ * the row's nesting most needed checking: that pressing a control *inside* a
+ * row does not also open the chore.
+ */
+const mockPush = jest.fn();
+jest.mock('expo-router', () => ({ useRouter: () => ({ push: mockPush }) }));
 
 const chore = (id: string, title: string, over: Partial<Chore> = {}): Chore =>
   ({
@@ -93,15 +102,9 @@ function show(
 
 beforeEach(() => {
   mockDone = {};
+  mockPush.mockClear();
 });
 
-/**
- * The chore titles as rendered, top to bottom.
- *
- * Read from the tree, not by mapping over the input array — the first version
- * did the latter, which returns the titles in *input* order and so could never
- * observe a sort at all.
- */
 /**
  * The row container's resolved style, by testID.
  *
@@ -124,6 +127,13 @@ function styleOf(label: string): Record<string, unknown> {
   return Array.isArray(style) ? Object.assign({}, ...style) : style;
 }
 
+/**
+ * The chore titles as rendered, top to bottom.
+ *
+ * Read from the tree, not by mapping over the input array — the first version
+ * did the latter, which returns the titles in *input* order and so could never
+ * observe a sort at all.
+ */
 function titlesInOrder(): string[] {
   return screen
     .getAllByLabelText(/^Open /)
@@ -335,6 +345,27 @@ describe('acting on several at once', () => {
     expect(screen.queryByText('Archive')).toBeNull();
   });
 
+  it('selects without also opening the chore', () => {
+    // Same nesting, same hazard: a checkbox that navigates makes bulk
+    // selection unusable.
+    show([chore('a', 'Bins')]);
+
+    fireEvent.press(screen.getByLabelText('Select Bins'));
+
+    expect(screen.getByText('1 selected')).toBeTruthy();
+    expect(mockPush).not.toHaveBeenCalled();
+  });
+
+  it('opens the chore from its title', () => {
+    // And the row's own press still works, exactly once.
+    show([chore('a', 'Bins')]);
+
+    fireEvent.press(screen.getByLabelText('Open Bins'));
+
+    expect(mockPush).toHaveBeenCalledTimes(1);
+    expect(mockPush).toHaveBeenCalledWith('/chore/a');
+  });
+
   it('never archives a row the search has hidden', () => {
     /*
      * The dangerous one. Selection is kept by id so it survives sorting and
@@ -436,6 +467,28 @@ describe('acting on several at once', () => {
     expect(onArchive.mock.calls[0]?.[1]).toBe(true);
   });
 
+  it('does not offer the opposite action over the rows it just acted on', () => {
+    /*
+     * The Restore trap. Restore needs "Show archived" on, and the list with
+     * archived included keeps those rows after they are restored — so a
+     * version that held the selection left nine rows selected, `allArchived`
+     * flipped to false, and an **Archive** button appeared in the pixel the
+     * Restore button had occupied. One more click re-archived everything you
+     * had just restored.
+     */
+    const onArchive = show([chore('a', 'Alpha', { archived: true })], jest.fn(), {
+      showArchived: true,
+    });
+
+    fireEvent.press(screen.getByLabelText('Select Alpha'));
+    fireEvent.press(screen.getByText('Restore'));
+
+    expect(onArchive.mock.calls[0]?.[1]).toBe(false);
+    // Nothing selected, so nothing to press again by accident.
+    expect(screen.queryByText('Archive')).toBeNull();
+    expect(screen.queryByText('Restore')).toBeNull();
+  });
+
   it('says what it is doing while the writes land, instead of going quiet', () => {
     /*
      * `disabled={busy}` was unreachable: the selection is cleared in the same
@@ -463,7 +516,7 @@ describe('acting on several at once', () => {
       </ThemeProvider>,
     );
 
-    expect(screen.getByText('Writing 2\u2026')).toBeTruthy();
+    expect(screen.getByText('Writing\u2026')).toBeTruthy();
     // And nothing to press twice while it is in flight.
     expect(screen.queryByText('Archive')).toBeNull();
     expect(screen.queryByText('Clear')).toBeNull();
@@ -512,19 +565,46 @@ describe('ticking a Someday chore off', () => {
     expect(screen.queryByText('Done 2026-03-15')).toBeNull();
   });
 
-  it('does not stand taller than every other row', () => {
+  it('sits in a row tall enough to hold it', () => {
     /*
-     * `TARGET` offsets its 44pt hit area with a negative margin so the
-     * selection checkbox does not inflate the row. The tick did not, so any
-     * row with an unscheduled chore was about a third taller than its
-     * neighbours — visibly ragged in an alphabetical sort, and something
-     * neither CI nor the phone can show you.
+     * The row has to be at least `MIN_TARGET` tall, or the 44pt hit areas
+     * inside it overlap their neighbours'.
+     *
+     * The first version of the tick skipped the negative margin `TARGET`
+     * carried, so a Someday row stood a third taller than the rest. The fix
+     * for *that* was to copy the negative margin — which made every pair of
+     * adjacent rows overlap by 6pt, with the later sibling winning hit
+     * testing: clicking the bottom few points of a row opened the chore below
+     * it, and in the Schedule column ticked the row below off. Both go away
+     * if the row is simply tall enough.
      */
     show([someday('a', 'Fix the gate')]);
 
-    const tick = styleOf('Mark Fix the gate done');
-    expect(tick.minHeight).toBe(MIN_TARGET);
-    expect(tick.marginVertical).toBe(styleOf('Select Fix the gate').marginVertical);
+    const row = rowStyleOf('Fix the gate');
+    const padding = typeof row.paddingVertical === 'number' ? row.paddingVertical : 0;
+    // 22pt of content, plus the padding above and below it.
+    expect(22 + 2 * padding).toBeGreaterThanOrEqual(MIN_TARGET);
+
+    // And with the row that tall, nothing needs pulling back into it.
+    expect(styleOf('Mark Fix the gate done').marginVertical).toBeUndefined();
+    expect(styleOf('Select Fix the gate').marginVertical).toBeUndefined();
+  });
+
+  it('ticks without also opening the chore', () => {
+    /*
+     * The tick is nested inside a row that is itself pressable, and the row
+     * opens the chore. If the press reached both — which it would on the web
+     * if react-native-web dispatched a bubbling DOM click rather than
+     * negotiating the press — ticking an unscheduled chore off would throw you
+     * out of the table and into the editor.
+     */
+    const onToggleDone = jest.fn();
+    show([someday('a', 'Fix the gate')], jest.fn(), { onToggleDone });
+
+    fireEvent.press(screen.getByLabelText('Mark Fix the gate done'));
+
+    expect(onToggleDone).toHaveBeenCalled();
+    expect(mockPush).not.toHaveBeenCalled();
   });
 
   it('offers no tick on a repeating chore', () => {
@@ -547,8 +627,10 @@ describe('the hit areas, on a surface that is not necessarily a mouse', () => {
    *
    * These read the resolved style off the rendered control instead, which is
    * the only way to check a control the source scan is blind to. "Web" is not
-   * "has a mouse": an iPad in Safari reports `Platform.OS === 'web'` at 1024pt
-   * landscape, so every one of these is reachable with a thumb.
+   * "has a mouse": `DESKTOP_MIN` is 1084, so a 1024pt iPad gets the phone
+   * layout — but a 12.9" one in landscape clears it, and so does any browser
+   * window dragged wide on a touchscreen laptop. Every one of these is
+   * reachable with a thumb.
    */
   const floorOfStyle = (style: Record<string, unknown>): number => {
     const min = style.minHeight ?? style.height;

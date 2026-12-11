@@ -5,6 +5,7 @@ import { MIN_TARGET, space } from './tokens';
 import {
   COLUMN_FLEX,
   COLUMNS_MIN,
+  columnContentStyle,
   CONTENT_MAX,
   EDITOR_MAX,
   FORM_MAX,
@@ -220,5 +221,41 @@ describe('the hooks the app actually calls', () => {
     expect(renderHook(() => useIsWeb()).result.current).toBe(true);
     at('ios', 320, 480);
     expect(renderHook(() => useIsWeb()).result.current).toBe(false);
+  });
+});
+
+/*
+ * The one rule that centres a column, which three route groups now share.
+ *
+ * It replaced three inline copies whose drift *was* the bug — two keyed off
+ * `web` with `FORM_MAX`, one off `desktop` with `CONTENT_MAX`. A consolidation
+ * with no test is just a fourth copy waiting to happen: dropping `maxWidth`,
+ * or returning the web shape on native where React Native does not support
+ * auto margins, would typecheck and uncap sign-in, onboarding and every
+ * editor without a single test going red.
+ */
+describe('the column rule the layouts share', () => {
+  it('caps and centres on web', () => {
+    expect(columnContentStyle('#fff', { web: true, max: 420 })).toEqual({
+      backgroundColor: '#fff',
+      width: '100%',
+      maxWidth: 420,
+      marginHorizontal: 'auto',
+    });
+  });
+
+  it('leaves a phone alone', () => {
+    // `marginHorizontal: 'auto'` is a react-native-web extension; React Native
+    // proper ignores it, and there is nothing to centre on a 390pt screen.
+    expect(columnContentStyle('#fff', { web: false, max: 420 })).toEqual({
+      backgroundColor: '#fff',
+    });
+  });
+
+  it('carries the width it was given, not a width of its own', () => {
+    // Three callers, three different maxima. A hard-coded one here would make
+    // two of them wrong and nothing else would notice.
+    expect(columnContentStyle('#fff', { web: true, max: FORM_MAX }).maxWidth).toBe(FORM_MAX);
+    expect(columnContentStyle('#fff', { web: true, max: CONTENT_MAX }).maxWidth).toBe(CONTENT_MAX);
   });
 });

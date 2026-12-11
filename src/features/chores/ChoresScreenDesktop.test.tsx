@@ -126,6 +126,44 @@ describe('what the screen hands the table', () => {
   });
 });
 
+describe('the counts above the table', () => {
+  it('counts every band the table is showing', () => {
+    /*
+     * The header listed ACTIVE, SOMEDAY and ARCHIVED and left out finished
+     * one-time chores, which the table shows all the same — so three
+     * ticked-off chores meant a header reading seven over ten rows. Fixed
+     * with no test, which this project's own rule says is not fixed.
+     */
+    mockChores = [
+      chore({ id: 'a', title: 'Bins' }),
+      chore({
+        id: 'b',
+        title: 'Deep clean',
+        schedule: {
+          rule: { kind: 'once', dueOn: TODAY, granularity: 'day' },
+          startsOn: TODAY,
+          endsOn: null,
+          timesOfDay: [],
+        } as unknown as Chore['schedule'],
+      }),
+    ];
+    mockCompletions = [{ choreId: 'b', completedOn: TODAY }];
+    renderScreen();
+
+    expect(screen.getByText(/1 ACTIVE/)).toBeTruthy();
+    expect(screen.getByText(/1 DONE/)).toBeTruthy();
+  });
+
+  it('says nothing about DONE when there is none', () => {
+    // The segment is conditional, so the band set on screen varies; this pins
+    // which way round that is.
+    mockChores = [chore({ id: 'a', title: 'Bins' })];
+    renderScreen();
+
+    expect(screen.queryByText(/DONE/)).toBeNull();
+  });
+});
+
 describe('the controls that used to live below the early return', () => {
   it('can start a new chore', () => {
     // `AddChoreButton` is phone-only, so the library screen offered no way to

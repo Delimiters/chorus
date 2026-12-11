@@ -57,7 +57,6 @@ export async function writeInBatches<T extends { readonly title: string }>(
   items: readonly T[],
   write: (item: T) => Promise<unknown>,
   concurrency: number = WRITE_CONCURRENCY,
-  fallback: number = WRITE_CONCURRENCY,
 ): Promise<BulkWriteResult> {
   const failed: string[] = [];
   let firstError: Error | null = null;
@@ -70,8 +69,16 @@ export async function writeInBatches<T extends { readonly title: string }>(
    * returns `{ failed: [] }` having written nothing. A silent total loss
    * reported as complete success, in the module whose entire reason for
    * existing is that the previous one lost errors quietly.
+   *
+   * The fall-back is the constant, not a parameter. A `fallback` argument was
+   * added here briefly and was itself unvalidated, so `writeInBatches(items,
+   * write, NaN, 0)` reopened the infinite loop and `(…, NaN, NaN)` reopened
+   * the silent loss — a guard with a hole in exactly the shape of the thing
+   * it guards.
    */
-  const size = Number.isFinite(concurrency) ? Math.max(1, Math.floor(concurrency)) : fallback;
+  const size = Number.isFinite(concurrency)
+    ? Math.max(1, Math.floor(concurrency))
+    : WRITE_CONCURRENCY;
 
   for (let i = 0; i < items.length; i += size) {
     const batch = items.slice(i, i + size);

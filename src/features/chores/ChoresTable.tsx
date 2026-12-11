@@ -113,13 +113,13 @@ const TARGET = {
   height: MIN_TARGET,
   alignItems: 'center',
   justifyContent: 'center',
-  marginVertical: -(MIN_TARGET - 22) / 2,
 } as const;
 
 /** A full target that does not inflate the row. See `TARGET`. */
+/** A full target. The row is 46pt tall, so it needs no negative margin. */
 const TICK_TARGET = {
   minHeight: MIN_TARGET,
-  marginVertical: -(MIN_TARGET - 22) / 2,
+  justifyContent: 'center',
 } as const;
 
 /*
@@ -362,25 +362,26 @@ export function ChoresTable({
       ) : null}
 
       {/*
-       * The selection is held until the writes land, rather than cleared when
-       * the button is pressed.
+       * The bar is shown while there is a selection, or while a write is in
+       * flight. Both are plain props; nothing here watches for an edge.
        *
-       * Clearing on press made `disabled={busy}` unreachable — `actionable`
-       * was empty on the next render, so the bar unmounted before `busy`
-       * could be seen — and the first fix for that, an `inFlight` count
-       * cleared on a `busy` → false *transition*, had its own trap: a
-       * mutation that resolves before react-query's `notifyManager` fires
-       * (every write throwing synchronously, say) is never observed as
-       * pending, so the count was never cleared and the bar stayed up for
-       * ever reading "0 selected".
+       * Two previous versions got this wrong in opposite directions. Clearing
+       * the selection on press made `disabled={busy}` unreachable — the bar
+       * unmounted before `busy` could be seen. Keeping an `inFlight` count
+       * cleared on a `busy` → false *transition* left the bar stuck for ever
+       * when the mutation resolved before react-query's `notifyManager`
+       * macrotask, so `busy` was never observed true. And holding the
+       * selection until the writes landed broke on Restore, which requires
+       * "Show archived": the restored rows stay in `rows`, stay selected,
+       * `allArchived` flips to false, and an **Archive** button appears in the
+       * pixel the Restore button occupied — one more click re-archives
+       * everything you just restored.
        *
-       * Holding the selection needs no edge at all. It also gives a partial
-       * failure somewhere to go: the rows that succeeded leave `rows` on the
-       * refetch and drop out of `actionable` by themselves, so what stays
-       * selected is exactly what failed, ready to press again — rather than a
-       * banner of titles to go and find by hand in a table of 286.
+       * Clearing on press and rendering on `busy` has none of those. If
+       * `busy` is never observed the bar simply does not appear, which is a
+       * missing spinner rather than a trap.
        */}
-      {actionable.length > 0 ? (
+      {busy || actionable.length > 0 ? (
         <View
           style={{
             flexDirection: 'row',
@@ -393,9 +394,7 @@ export function ChoresTable({
           }}
         >
           <Text style={{ ...type.bodyStrong, color: colors.text, flex: 1 }}>
-            {busy
-              ? `Writing ${String(actionable.length)}…`
-              : `${String(actionable.length)} selected`}
+            {busy ? 'Writing…' : `${String(actionable.length)} selected`}
           </Text>
           {busy ? null : (
             <>
@@ -404,6 +403,7 @@ export function ChoresTable({
                 accessibilityLabel={allArchived ? 'Restore selected' : 'Archive selected'}
                 onPress={() => {
                   onArchive(actionable, !allArchived);
+                  setSelected(new Set());
                 }}
                 style={BULK_CONTROL}
               >
@@ -511,7 +511,20 @@ export function ChoresTable({
                   gap: space.md,
                   alignItems: 'center',
                   paddingHorizontal: space.md,
-                  paddingVertical: space.sm,
+                  /*
+                   * `space.md`, not `space.sm`, so the row is 22 + 24 = 46pt
+                   * and a 44pt hit area fits inside it.
+                   *
+                   * At `space.sm` the row was 38pt while the checkbox, the
+                   * title and the tick were each 44 with a -11 margin to stop
+                   * them inflating it — which made every pair of neighbours
+                   * overlap by 6pt, with the later sibling winning hit
+                   * testing. Clicking the bottom few points of a row opened
+                   * the chore *below* it, and in the Schedule column ticked
+                   * the row below off. Making the row tall enough removes the
+                   * negative margins and the overlap together.
+                   */
+                  paddingVertical: space.md,
                   borderRadius: radius.sm,
                   borderLeftWidth: INK_STRIPE,
                   borderLeftColor: row.ink ?? 'transparent',
@@ -555,19 +568,23 @@ export function ChoresTable({
               <Pressable
                 accessibilityRole="link"
                 accessibilityLabel={`Open ${row.title}`}
-                onPress={(event) => {
-                  /*
-                   * Or the click reaches the row behind it as well and pushes
-                   * the same screen twice, leaving two presses of the
-                   * browser's Back button to get out. React Native's responder
-                   * system would have stopped at the inner press;
-                   * react-native-web dispatches a DOM click that bubbles. This
-                   * component is web-only, so the cast is contained here.
-                   */
-                  (event as unknown as { stopPropagation?: () => void }).stopPropagation?.();
-                  router.push(`/chore/${row.chore.id}`);
-                }}
-                style={{ flex: COLUMNS[0]?.flex ?? 4, justifyContent: 'center', ...TICK_TARGET }}
+                /*
+                 * No `stopPropagation`. A previous version had one, on the
+                 * theory that react-native-web dispatches a DOM click that
+                 * bubbles to the row's own `onPress` and pushes the same
+                 * screen twice. It does not: react-native-web negotiates the
+                 * press through the responder system exactly as React Native
+                 * does, and stops at the innermost Pressable. The selection
+                 * checkbox beside this has been nested the same way since the
+                 * table was written and has never navigated — checked against
+                 * the deployed site, where a title click adds exactly one
+                 * history entry either way.
+                 *
+                 * It was dead code with a confident comment, which in this
+                 * codebase is worse than no code at all.
+                 */
+                onPress={() => router.push(`/chore/${row.chore.id}`)}
+                style={{ flex: COLUMNS[0]?.flex ?? 4, ...TICK_TARGET }}
               >
                 <Text
                   numberOfLines={1}
