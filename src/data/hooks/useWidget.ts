@@ -25,7 +25,7 @@ import {
 } from '@/core/widget/snapshot';
 import { inkByName } from '@/design/inks';
 import { useUserId } from '@/stores/sessionStore';
-import { useFlagsByChore, useFlagsLoading } from './useFlags';
+import { useFlagsByChore, useFlagsUnavailable } from './useFlags';
 import { nativeWidget, widgetAvailable, type WidgetTransport } from '../widget';
 import { useToday } from '../today';
 import { useHousehold, useMembers } from './useHousehold';
@@ -35,7 +35,7 @@ import {
   useOccurrences,
   useToggleCompletion,
 } from './useOccurrences';
-import { useMyPlanEntries, usePlanLoading } from './usePlan';
+import { useMyPlanEntries, usePlanUnavailable } from './usePlan';
 
 interface Options {
   /** Off on web and in tests, where there is no widget to talk to. */
@@ -65,11 +65,20 @@ export function useWidgetSync({
    * the plan screen already holds. So this costs no extra fetch.
    */
   const window = useMemo(() => quantiseWindow(today, weekStartsOn, 2, 1), [today, weekStartsOn]);
-  const { items, chores, isLoading: occurrencesLoading } = useOccurrences(window);
+  const {
+    items,
+    chores,
+    isLoading: occurrencesLoading,
+    error: occurrencesError,
+  } = useOccurrences(window);
   const entries = useMyPlanEntries(today);
-  const planLoading = usePlanLoading(today);
+  /*
+   * `usePlanUnavailable`, not `usePlanLoading`. The two differ on a *failed*
+   * fetch, and the difference is the whole subject of the note below.
+   */
+  const planUnavailable = usePlanUnavailable(today);
   const flagsByChore = useFlagsByChore();
-  const flagsLoading = useFlagsLoading();
+  const flagsUnavailable = useFlagsUnavailable();
 
   /**
    * Whether the plan on screen is the real one yet.
@@ -83,8 +92,18 @@ export function useWidgetSync({
    * still have been up — then raised a fresh one a moment later.
    *
    * The same shape as the bug that seeded the chore chart from a household
-   * that had not loaded yet: an empty result and an unloaded query are
-   * indistinguishable unless you ask.
+   * that had not loaded yet.
+   *
+   * **And a failed query counts as unloaded**, which `isLoading` does not say:
+   * `useQuery` sets it false once a query errors, leaving `data` undefined and
+   * the projections empty. So a transient 5xx on one of the reads behind
+   * `useOccurrences` reached the same `totalCount: 0` publish as a cold start,
+   * with everything reporting itself loaded — and the widget's "Nothing left
+   * today." is a confident lie either way. Found by a review of the reminder
+   * sync, which had the identical gate and the identical hole.
+   *
+   * An empty result, an unloaded query and a failed one are three different
+   * things, and only the first is worth publishing.
    */
   const ready =
     enabled &&
@@ -92,8 +111,9 @@ export function useWidgetSync({
     household.data !== undefined &&
     members.data !== undefined &&
     !occurrencesLoading &&
-    !planLoading &&
-    !flagsLoading;
+    occurrencesError === null &&
+    !planUnavailable &&
+    !flagsUnavailable;
 
   /**
    * The same list the plan screen renders, filtered the same way.

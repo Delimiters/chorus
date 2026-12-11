@@ -191,4 +191,40 @@ mistake that actually happens when a second widget is written from the first.
 Not wired into CI: it needs the iOS SDK, so it needs a macOS runner, and this
 project's CI is Linux.
 
+### The gate the review of #165 found, applied to both widgets
+
+The reminder sync's readiness gate tested `isLoading` on its projections, and
+**`useQuery` sets that false once a query fails** — leaving `data` undefined and
+the projection `[]`. So a transient 5xx reached exactly the believed-empty state
+the gate existed to prevent.
+
+Both widget syncs had the identical gate and the identical hole. A failed read
+published `totalCount: 0`, which the chore widget renders as "Nothing left
+today." and the routine one as "Nothing in your routine today." — a confident
+lie either way, and the routine widget's drain would then see every queued key
+as unknown and **acknowledge the taps away**.
+
+The project already had the right concept for this, written down with its own
+reasoning: `usePlanUnavailable`, *"whether the plan is unknown rather than
+empty"*. The chore widget was using `usePlanLoading` instead. So:
+
+- `useWidgetSync` now reads `usePlanUnavailable`, a new `useFlagsUnavailable`,
+  and `useOccurrences`' `error`.
+- `useRoutineWidgetSync` requires `day.error === null`.
+
+**An empty result, an unloaded query and a failed one are three different
+things**, and only the first is worth publishing.
+
+Two of those three tests were vacuous when first written, and both are worth
+recording because the shape recurs:
+
+- `await waitFor(() => expect(result.current).toBe(true))` passes on the very
+  first render, while the query is *loading* — where every implementation
+  returns true. The mutation test stayed green. They now wait on the query's own
+  status reaching `'error'` before asserting.
+- The widget suites mock these hooks wholesale, so deleting the `isError` term
+  from either left the entire `app` project green. That was checked, not
+  assumed, which is why `usePlan.test.tsx` and `useFlags.test.tsx` now test them
+  directly.
+
 The layout and the tap targets can only be checked on the phone.

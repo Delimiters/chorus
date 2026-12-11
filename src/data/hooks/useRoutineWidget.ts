@@ -91,14 +91,22 @@ export function useRoutineWidgetSync({
    * start published a `totalCount: 0` snapshot, which a widget renders as the
    * confident lie "Nothing left today."
    *
-   * An empty result and an unloaded query are indistinguishable unless you ask.
+   * **A failed query counts as unloaded too**, which `isLoading` does not say:
+   * `useQuery` sets it false once a query errors, leaving `data` undefined and
+   * the projection `[]`. A transient 5xx therefore reaches the same empty
+   * publish as a cold start, with everything reporting itself loaded, and the
+   * widget's "Nothing in your routine today." is a confident lie either way.
+   *
+   * An empty result, an unloaded query and a failed one are three different
+   * things, and only the first is worth publishing.
    */
   const ready =
     enabled &&
     userId !== null &&
     household.data !== undefined &&
     members.data !== undefined &&
-    !day.isLoading;
+    !day.isLoading &&
+    day.error === null;
 
   const ink = useMemo(() => {
     const me = (members.data ?? []).find((member) => member.userId === userId);

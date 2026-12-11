@@ -49,6 +49,28 @@ export function useFlagsLoading(): boolean {
   return query.isLoading;
 }
 
+/**
+ * Whether the flags are unknown rather than absent.
+ *
+ * Same distinction as `usePlanUnavailable`, and the same reason to have it:
+ * `useQuery` sets `isLoading` false once a query *fails*, leaving `data`
+ * undefined — so `useFlagsLoading` reports "loaded" for a failed fetch and the
+ * flag set reads as empty. Anything that makes a *claim* out of that is
+ * claiming nothing is flagged because it never managed to ask.
+ *
+ * The widget is the caller that matters: the flagged-first ordering is the
+ * whole reason it looks at flags, and publishing an unflagged ordering on a
+ * failed read would reorder somebody's home screen silently.
+ */
+export function useFlagsUnavailable(): boolean {
+  const householdId = useActiveHouseholdId();
+  const query = useQuery({
+    queryKey: qk.flags(householdId ?? '__none__'),
+    queryFn: householdId === null ? skipToken : () => listFlags(householdId),
+  });
+  return query.isLoading || query.isError;
+}
+
 /** Everyone's flags, by chore — so a row can show that *somebody* cares. */
 export function useFlagsByChore(): ReadonlyMap<string, readonly string[]> {
   const flags = useFlags();

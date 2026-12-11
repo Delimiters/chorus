@@ -37,6 +37,14 @@ let mockMembers: { data: unknown } = {
 };
 let mockOccurrences: readonly RoutineOccurrence[] = [];
 let mockDayLoading = false;
+/**
+ * And whether it failed, which is a different state.
+ *
+ * `useQuery` sets `isLoading` false once a query errors, leaving `data`
+ * undefined and the projection `[]` — so a failed read reaches the same empty
+ * publish as a cold start while reporting itself loaded.
+ */
+let mockDayError: Error | null = null;
 /** The chore agenda, for a linked item's other half. */
 let mockAgenda: readonly { choreId: string; occurrenceKey: string; dueOn: string }[] = [];
 /** Rejects when a test is pretending to be offline. */
@@ -70,7 +78,11 @@ jest.mock('./useOccurrences', () => ({
 }));
 
 jest.mock('./useRoutines', () => ({
-  useRoutineDay: () => ({ occurrences: mockOccurrences, isLoading: mockDayLoading }),
+  useRoutineDay: () => ({
+    occurrences: mockOccurrences,
+    isLoading: mockDayLoading,
+    error: mockDayError,
+  }),
   useToggleRoutine: () => ({ mutateAsync: mockToggle }),
 }));
 
@@ -113,6 +125,7 @@ beforeEach(() => {
   mockMembers = { data: [{ userId: ME, displayName: 'Jake', accent: 'blue' }] };
   mockOccurrences = [];
   mockDayLoading = false;
+  mockDayError = null;
   mockAgenda = [];
   mockToggleFails = false;
   mockToggle.mockClear();
@@ -166,6 +179,45 @@ describe('publishing', () => {
       await Promise.resolve();
     });
     expect(transport.publishedRoutines).toEqual([]);
+  });
+
+  /**
+   * A failed read, which is a fourth state.
+   *
+   * The widget renders an empty day as "Nothing in your routine today." — a
+   * claim. Making it because a query failed is the same confident lie as making
+   * it because one had not finished, and `isLoading` reports the two
+   * differently. Found by a review of the reminder sync, which had the
+   * identical gate and the identical hole.
+   */
+  it('publishes nothing when the day failed to load', async () => {
+    mockDayError = new Error('503');
+    mockOccurrences = [];
+    const transport = recorder();
+    render(transport);
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(transport.publishedRoutines).toEqual([]);
+  });
+
+  it('does not drain a queued tick when the day failed to load', async () => {
+    mockDayError = new Error('503');
+    const transport = recorder();
+    transport.routineTicks = [`stretch:${TODAY}`];
+    render(transport);
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+    /*
+     * The tap stays queued. With an errored query the occurrence list is empty,
+     * so every key looks unknown — and an unknown key is acknowledged and
+     * dropped, which is how taps get discarded for good.
+     */
+    expect(transport.routineTicks).toEqual([`stretch:${TODAY}`]);
+    expect(mockToggle).not.toHaveBeenCalled();
   });
 
   it('publishes nothing before the roster has arrived', async () => {

@@ -30,7 +30,15 @@ let mockChores: readonly { id: string; nagUntilDone: boolean }[] = [];
 let mockEntries: readonly PlanEntry[] = [];
 /** Whether the queries behind the plan have resolved. */
 let mockOccurrencesLoading = false;
-let mockPlanLoading = false;
+/**
+ * And whether they failed, which is a different thing.
+ *
+ * `useQuery` sets `isLoading` false once a query errors, leaving `data`
+ * undefined and the projection empty — so a failed read reaches the same empty
+ * publish as a cold start while reporting itself loaded.
+ */
+let mockOccurrencesError: Error | null = null;
+let mockPlanUnavailable = false;
 /** Rejects when a test is pretending to be offline. */
 let mockToggleFails = false;
 const mockToggle = jest.fn(async (_input: { item: AgendaItem; complete: boolean }) => {
@@ -59,6 +67,7 @@ jest.mock('./useOccurrences', () => ({
     items: mockItems,
     chores: mockChores,
     isLoading: mockOccurrencesLoading,
+    error: mockOccurrencesError,
   }),
   useToggleCompletion: () => ({ mutateAsync: mockToggle }),
   useOccurrenceActions: () => ({ clear: { mutateAsync: mockClear } }),
@@ -66,16 +75,16 @@ jest.mock('./useOccurrences', () => ({
 
 /** Chore ids anybody has flagged, as `useFlagsByChore` returns them. */
 let mockFlagged: readonly string[] = [];
-let mockFlagsLoading = false;
+let mockFlagsUnavailable = false;
 
 jest.mock('./useFlags', () => ({
   useFlagsByChore: () => new Map(mockFlagged.map((id) => [id, ['user-them']])),
-  useFlagsLoading: () => mockFlagsLoading,
+  useFlagsUnavailable: () => mockFlagsUnavailable,
 }));
 
 jest.mock('./usePlan', () => ({
   useMyPlanEntries: () => mockEntries,
-  usePlanLoading: () => mockPlanLoading,
+  usePlanUnavailable: () => mockPlanUnavailable,
 }));
 
 /**
@@ -189,9 +198,10 @@ beforeEach(() => {
   ];
   mockEntries = [];
   mockFlagged = [];
-  mockFlagsLoading = false;
+  mockFlagsUnavailable = false;
   mockOccurrencesLoading = false;
-  mockPlanLoading = false;
+  mockOccurrencesError = null;
+  mockPlanUnavailable = false;
   mockToggleFails = false;
   mockToggle.mockClear();
   mockClear.mockClear();
@@ -220,9 +230,18 @@ describe('publishing the plan', () => {
     ['the household', () => (mockHousehold = { data: undefined })],
     ['the members', () => (mockMembers = { data: undefined })],
     ['the occurrences', () => (mockOccurrencesLoading = true)],
-    ['the plan entries', () => (mockPlanLoading = true)],
-    ['the flags', () => (mockFlagsLoading = true)],
-  ])('says nothing at all while %s is still loading', async (_name, unload) => {
+    ['the plan entries', () => (mockPlanUnavailable = true)],
+    ['the flags', () => (mockFlagsUnavailable = true)],
+    /*
+     * A *failed* read, which is a fourth state and was indistinguishable from
+     * "loaded and empty" for as long as the gate only tested `isLoading`.
+     * `useQuery` sets that false once a query errors, leaving `data` undefined
+     * — so a transient 5xx reached the same `totalCount: 0` publish as a cold
+     * start, and the widget's "Nothing left today." is a confident lie either
+     * way. Found by a review of the reminder sync, which had the same gate.
+     */
+    ['the occurrences, which failed', () => (mockOccurrencesError = new Error('503'))],
+  ])('says nothing at all while %s is unknown', async (_name, unload) => {
     mockItems = [item('a:1', 'Dishes')];
     mockEntries = [entry('a:1', 1)];
     unload();
@@ -624,6 +643,7 @@ describe('replaying a tick made from the lock screen', () => {
 
     // The queries resolve; the tick is replayed against real data.
     mockOccurrencesLoading = false;
+    mockOccurrencesError = null;
     mockItems = [item('a:1', 'Dishes')];
     mockEntries = [entry('a:1', 1)];
     rerender({});
