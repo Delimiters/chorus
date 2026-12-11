@@ -79,6 +79,13 @@ function setup() {
   client.setQueryData(qk.chores(HOUSEHOLD), { chores: [] });
   client.setQueryData(qk.subtasks(HOUSEHOLD), []);
   client.setQueryData(qk.householdRow(HOUSEHOLD), { timeZone: 'UTC', weekStartsOn: 0 });
+  /*
+   * The routine item list, which `household_members` has to reach because
+   * `share_routine` is a column on that table. It was absent from this harness
+   * while a test was named for it, so the assertion was about `members` alone
+   * and would have passed with the mapping deleted.
+   */
+  client.setQueryData(qk.routineList(HOUSEHOLD, { archived: false }), { items: [] });
 
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
@@ -97,6 +104,7 @@ function stale(client: QueryClient): readonly string[] {
     ['chores', qk.chores(HOUSEHOLD)],
     ['subtasks', qk.subtasks(HOUSEHOLD)],
     ['householdRow', qk.householdRow(HOUSEHOLD)],
+    ['routineList', qk.routineList(HOUSEHOLD, { archived: false })],
   ];
   return named
     .filter(([, key]) => client.getQueryState(key)?.isInvalidated === true)
@@ -140,7 +148,14 @@ describe('an event on one table', () => {
   it('refreshes routine completions and nothing else', () => {
     const client = setup();
     emit('routine_completions');
+    // Not the item list beside it, which a `qk.routines` mapping would drag in.
     expect(stale(client)).toEqual(['routineCompletions']);
+  });
+
+  it('refreshes the routine item list and not the ticks', () => {
+    const client = setup();
+    emit('routine_items');
+    expect(stale(client)).toEqual(['routineList']);
   });
 
   /**
@@ -160,9 +175,13 @@ describe('an event on one table', () => {
   it('refreshes members, and the routine list that depends on sharing', () => {
     const client = setup();
     emit('household_members');
-    // Not `notes`, not `chores` — the two that cost the most and depend on
-    // neither membership nor sharing.
-    expect(stale(client)).toEqual(['members']);
+    /*
+     * The routine *list*, not the routine completions — `qk.routines` is the
+     * prefix over both, and mapping to it refetched a week of ticks because
+     * somebody's display name changed. And not `notes` or `chores`, the two
+     * that cost the most and depend on neither membership nor sharing.
+     */
+    expect([...stale(client)].sort()).toEqual(['members', 'routineList']);
   });
 
   it('does nothing before the debounce elapses', () => {
@@ -235,6 +254,7 @@ describe('a re-join', () => {
       'members',
       'notes',
       'routineCompletions',
+      'routineList',
       'subtasks',
     ]);
   });
@@ -248,6 +268,6 @@ describe('a re-join', () => {
     act(() => {
       jest.advanceTimersByTime(300);
     });
-    expect(stale(client)).toHaveLength(7);
+    expect(stale(client)).toHaveLength(8);
   });
 });

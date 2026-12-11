@@ -309,3 +309,86 @@ Each fix mutation-tested and confirmed red when reverted:
 | the flag invalidation | 1 |
 | the `households` mapping | 4 |
 | the `on conflict` fidelity | 1 |
+
+---
+
+## Round three: what the review of the fixes found
+
+Three findings. Two were introduced by round two's fixes, which is the pattern
+this project now expects rather than hopes against.
+
+### 1. A rewrite that lands in the past was skipped and never withdrawn (MEDIUM)
+
+The sharpest one, and it is specific to the incremental path.
+
+`reminderDelta` puts a reminder whose *content* changed under the same id into
+`schedule` and deliberately **not** into `cancel`, because writing under an
+existing identifier replaces it. The transport then drops any write whose time
+has already passed, which is right on its own terms — scheduling it would fire
+immediately, which reads as a bug.
+
+Together: nothing replaces the queued notification and nothing withdraws it.
+
+Concretely. Reminders are at 19:00, so today's are in the queue. At 15:00 the
+person moves their reminder time to 09:00. A single-time chore's identifier is
+its occurrence key, independent of the hour, so this is **one id whose content
+moved** — the delta asks for a rewrite at 09:00 today, the rewrite is past and
+is skipped, and the 19:00 notification they had just moved away from goes off
+that evening anyway. `useReminders` then records the plan as written.
+
+The blunt cancel-and-rewrite transport could not have this failure: the queue
+was empty before its loop ran. Fixed by withdrawing the id instead of silently
+skipping it — on the `clearFirst` path the queue is already empty, so the cancel
+is a harmless no-op.
+
+### 2. The readiness gate covered loading but not failure (MEDIUM)
+
+Round two's fix for the cold-start wipe. `ready` tested `isLoading` on both
+projections — and **TanStack sets `isLoading` false once a query fails**,
+leaving `data` undefined and the projection `[]`. Which is exactly the
+believed-empty plan the gate was added to prevent, arriving by a different door.
+
+Reachable on any flaky connection: the household row loads, one of the five
+reads behind `useOccurrences` returns a 5xx after `retry: 2`, `isLoading` goes
+false, `ready` flips true, `reminderDelta(null, [])` asks for a clear, and the
+whole queue goes — repaired only by a later focus or reconnect refetch.
+
+`ready` now also requires both `error`s to be null. **An empty result, an
+unloaded query and a failed one are three different things**, and the first
+version of the gate only distinguished two of them.
+
+### 3. A test was named for a mapping it did not check (LOW)
+
+`it('refreshes members, and the routine list that depends on sharing')` asserted
+`['members']`. The routine list was never seeded in the harness and was not in
+the roster the assertion read, so the `household_members → qk.routineListAll`
+entry — the one the write-up above calls the easiest to get wrong — was not
+exercised, and the test would have passed with it deleted.
+
+A test that documents the shape of a guarantee without checking it is worse than
+no test, because it buys false confidence. AGENTS.md says so in those words.
+
+## Verification, round three
+
+Each fix mutation-tested and confirmed red when reverted: skipping a past
+rewrite without withdrawing it (1 test), dropping the error terms from the gate
+(2), dropping `routineListAll` from the membership mapping (2).
+
+## Where the review was right to find nothing
+
+Recorded because it is the useful half of a review that comes back mostly clean,
+and because each of these is a thing a later pass might re-derive:
+
+- Every table in the old subscription list survives in `REALTIME_KEYS`, all
+  fourteen are in the `supabase_realtime` publication, and the refactor left
+  `qk.planDismissals` and `qk.routineList` byte-identical — so no cache was
+  orphaned under a changed key.
+- `qk.household(id)` is never read as data anywhere, so moving the household row
+  down to `qk.householdRow` breaks no caller, and the broad prefix invalidation
+  that item CRUD still uses continues to cover it.
+- The narrowed `onSettled` sets are complete against the schema: the only
+  triggers on a completion write are the flag clear (covered, and correctly only
+  on the complete side), the name snapshot and the notify trigger. Nothing
+  writes `plan_entries`, `chore_turns` or subtask ticks on a tick.
+- `reminderDelta`'s comparison key covers every field the OS is told, and the
+  chore, routine and bucket reminder id namespaces cannot collide.

@@ -74,8 +74,13 @@ const mockChores = {
   items: [] as unknown[],
   chores: [] as unknown[],
   isLoading: true,
+  error: null as Error | null,
 };
-const mockRoutines = { occurrences: [] as unknown[], isLoading: true };
+const mockRoutines = {
+  occurrences: [] as unknown[],
+  isLoading: true,
+  error: null as Error | null,
+};
 
 jest.mock('./useOccurrences', () => ({
   quantiseWindow: () => ({ start: '2026-03-15', end: '2026-04-18' }),
@@ -168,8 +173,10 @@ beforeEach(() => {
   mockChores.items = [];
   mockChores.chores = [];
   mockChores.isLoading = true;
+  mockChores.error = null;
   mockRoutines.occurrences = [];
   mockRoutines.isLoading = true;
+  mockRoutines.error = null;
   mockHousehold.data = undefined;
 });
 
@@ -236,7 +243,43 @@ describe('before the day has loaded', () => {
   });
 
   /**
-   * Non-vacuity: the harness really can reach the transport, so the three
+   * **An errored query is not a loaded one, and `isLoading` does not say so.**
+   *
+   * TanStack sets `isLoading` false once a query *fails*, leaving `data`
+   * undefined and the projection `[]`. So a transient failure on one of the
+   * five reads behind `useOccurrences` reaches exactly the state the three
+   * assertions above are about — with `isLoading` false — and the first
+   * version of the gate let it through and cleared the queue.
+   *
+   * The fixture is the discriminating one: everything *has* loaded except that
+   * one read failed.
+   */
+  it('does not touch the queue when a projection query failed', async () => {
+    mockHousehold.data = { timeZone: 'UTC', weekStartsOn: 0, dayStartsAtHour: 4 };
+    mockChores.isLoading = false;
+    mockRoutines.isLoading = false;
+    mockChores.error = new Error('503');
+
+    render(<Probe />, { wrapper });
+    await settle();
+
+    expect(mockApplied).toEqual([]);
+  });
+
+  it('does not touch the queue when the routine query failed', async () => {
+    mockHousehold.data = { timeZone: 'UTC', weekStartsOn: 0, dayStartsAtHour: 4 };
+    mockChores.isLoading = false;
+    mockRoutines.isLoading = false;
+    mockRoutines.error = new Error('503');
+
+    render(<Probe />, { wrapper });
+    await settle();
+
+    expect(mockApplied).toEqual([]);
+  });
+
+  /**
+   * Non-vacuity: the harness really can reach the transport, so the
    * assertions above are about the gate and not about a broken mock.
    */
   it('touches it as soon as everything has', async () => {

@@ -250,3 +250,73 @@ describe('applying a delta rather than rewriting the queue', () => {
     expect(scheduled).toEqual(['a']);
   });
 });
+
+/**
+ * A reminder whose new time has already passed.
+ *
+ * `reminderDelta` puts a reminder whose content changed under the same id into
+ * `schedule` and **not** into `cancel`, because writing under an existing
+ * identifier replaces it. That reasoning breaks for a rewrite the transport then
+ * skips as past: nothing replaces the queued notification and nothing withdraws
+ * it, so the version the person just moved away from goes off anyway.
+ */
+describe('a rewrite that lands in the past', () => {
+  const cancelled: string[] = [];
+  const scheduled: string[] = [];
+
+  beforeEach(() => {
+    cancelled.length = 0;
+    scheduled.length = 0;
+    jest.spyOn(Notifications, 'cancelAllScheduledNotificationsAsync').mockResolvedValue();
+    jest
+      .spyOn(Notifications, 'cancelScheduledNotificationAsync')
+      .mockImplementation(async (id: string) => {
+        cancelled.push(id);
+      });
+    jest.spyOn(Notifications, 'scheduleNotificationAsync').mockImplementation(async (request) => {
+      const r = request as unknown as { identifier: string };
+      scheduled.push(r.identifier);
+      return r.identifier;
+    });
+  });
+
+  afterEach(() => jest.restoreAllMocks());
+
+  const at = (onDate: string, atTime: string) =>
+    ({
+      id: 'r1',
+      choreId: 'dishes',
+      title: 'Dishes',
+      body: 'due today',
+      onDate,
+      atTime,
+    }) as never;
+
+  /**
+   * The scenario, in the terms it happens in: reminders are at 19:00 and the
+   * person moves their reminder time back to 09:00 during the afternoon. A
+   * single-time chore's identifier is its occurrence key, independent of the
+   * hour, so this is one id whose content moved — not one leaving and another
+   * arriving.
+   */
+  it('withdraws the queued notification instead of leaving it to fire', async () => {
+    const before = [at('2099-01-01', '19:00')];
+    const next = [at('2020-01-01', '09:00')];
+
+    const applied = await localTransport.apply(reminderDelta(before, next));
+
+    expect(applied).toBe(true);
+    expect(scheduled).toEqual([]);
+    expect(cancelled).toEqual(['r1']);
+  });
+
+  it('still writes one whose new time is in the future', async () => {
+    const before = [at('2099-01-01', '19:00')];
+    const next = [at('2099-01-01', '09:00')];
+
+    await localTransport.apply(reminderDelta(before, next));
+
+    expect(scheduled).toEqual(['r1']);
+    expect(cancelled).toEqual([]);
+  });
+});

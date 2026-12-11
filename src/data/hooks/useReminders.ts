@@ -61,7 +61,7 @@ export function useReminderSync({ policy, enabled = notificationsAvailable }: Op
   // `items`, not `agenda`: the collapse rule hides superseded misses, which is
   // right for a screen and wrong here — every future occurrence is a real thing
   // to be reminded about.
-  const { items, chores, isLoading: choresLoading } = useOccurrences(window);
+  const { items, chores, isLoading: choresLoading, error: choresError } = useOccurrences(window);
 
   /*
    * Which chores asked to keep asking.
@@ -87,7 +87,11 @@ export function useReminderSync({ policy, enabled = notificationsAvailable }: Op
    * is not you. A local notification fires on the phone that scheduled it, so
    * planning somebody else's routine could only ever buzz the wrong person.
    */
-  const { occurrences: routines, isLoading: routinesLoading } = useRoutineDay(today, {
+  const {
+    occurrences: routines,
+    isLoading: routinesLoading,
+    error: routinesError,
+  } = useRoutineDay(today, {
     showOthers: false,
   });
 
@@ -107,14 +111,25 @@ export function useReminderSync({ policy, enabled = notificationsAvailable }: Op
    * as the empty string and so did the fingerprint of an empty plan, so the
    * effect returned early and never touched the OS.
    *
-   * An empty result and an unloaded query are indistinguishable unless you ask.
+   * **An errored query counts as not loaded**, and `isLoading` alone does not
+   * say so: TanStack sets it false once a query *fails*, leaving `data`
+   * undefined and the projections `[]`. So a transient PostgREST 5xx on one of
+   * the five reads behind `useOccurrences` — after `retry: 2` — produced
+   * exactly the believed-empty plan above, with the household row loaded and
+   * `isLoading` false, and cleared the queue. Reachable on any flaky
+   * connection, and only repaired by a later focus or reconnect refetch.
+   *
+   * An empty result, an unloaded query and a failed one are indistinguishable
+   * unless you ask about all three.
    */
   const ready =
     enabled &&
     userId !== null &&
     household.data !== undefined &&
     !choresLoading &&
-    !routinesLoading;
+    !routinesLoading &&
+    choresError === null &&
+    routinesError === null;
 
   const plan = useMemo<readonly PlannedReminder[]>(() => {
     if (!enabled || userId === null) return [];

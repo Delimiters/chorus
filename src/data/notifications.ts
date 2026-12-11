@@ -108,9 +108,31 @@ export const localTransport: NotificationTransport = {
     for (const reminder of delta.schedule) {
       if (overtaken()) return false;
       const when = fireAt(reminder.onDate, reminder.atTime);
-      // A reminder for 09:00 planned at 14:00 the same day is already past.
-      // Scheduling it would fire immediately, which reads as a bug.
-      if (when.getTime() <= now) continue;
+
+      /**
+       * A reminder for 09:00 planned at 14:00 the same day is already past.
+       * Scheduling it would fire immediately, which reads as a bug.
+       *
+       * **Withdrawn rather than merely skipped**, which the first version of the
+       * incremental path got wrong. `reminderDelta` puts a reminder whose
+       * *content* changed into `schedule` and deliberately not into `cancel`,
+       * because writing under an existing identifier replaces it — so skipping
+       * the write leaves the previous version of this id queued and firing.
+       *
+       * Concretely: reminders are at 19:00, and at 15:00 the person moves their
+       * reminder time to 09:00. A single-time chore's id is its occurrence key,
+       * independent of the hour, so the delta asks for a rewrite at 09:00 today;
+       * the rewrite is past and was skipped; and the 19:00 notification they had
+       * just moved away still went off that evening.
+       *
+       * The blunt cancel-and-rewrite transport could not have this failure,
+       * because the queue was empty before the loop ran. On the `clearFirst`
+       * path here it is still empty, so this cancel is a harmless no-op.
+       */
+      if (when.getTime() <= now) {
+        await Notifications.cancelScheduledNotificationAsync(reminder.id);
+        continue;
+      }
 
       await Notifications.scheduleNotificationAsync({
         identifier: reminder.id,
