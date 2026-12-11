@@ -78,6 +78,17 @@ export const CONTENT_MIN = COLUMNS_MIN + TABLE_CHROME;
 export const CONTENT_MAX = 1040;
 
 /**
+ * How wide a form is allowed to get.
+ *
+ * Much narrower than `CONTENT_MAX`, because a form is a single column of
+ * labelled fields rather than rows with two edges to pair up. On the laptop
+ * the sign-in screen ran its email and password fields the full 1440pt, which
+ * reads as a broken page rather than a wide one — the label sits at the far
+ * left of a field whose cursor is a foot away.
+ */
+export const FORM_MAX = 420;
+
+/**
  * Where the layout stops being a phone.
  *
  * Deliberately *not* a device size. A laptop window dragged narrow should

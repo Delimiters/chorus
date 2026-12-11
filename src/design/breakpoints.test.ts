@@ -5,6 +5,7 @@ import { MIN_TARGET, space } from './tokens';
 import {
   COLUMNS_MIN,
   CONTENT_MAX,
+  FORM_MAX,
   CONTENT_MIN,
   DESKTOP_MIN,
   isDesktop,
@@ -86,6 +87,12 @@ describe('where the layout stops being a phone', () => {
     // A `CONTENT_MAX` under `CONTENT_MIN` would mean the breakpoint let the
     // desktop layout in and then clamped it narrower than the columns need.
     expect(CONTENT_MAX).toBeGreaterThanOrEqual(CONTENT_MIN);
+  });
+
+  it('keeps a form narrower than a table', () => {
+    // A form is one column of labelled fields; a table is rows with two edges
+    // to pair up. Sharing a width would make one of them wrong.
+    expect(FORM_MAX).toBeLessThan(CONTENT_MAX);
   });
 
   it('is not a device width', () => {
