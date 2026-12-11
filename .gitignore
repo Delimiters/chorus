@@ -1,6 +1,10 @@
 # Learn more https://docs.github.com/en/get-started/getting-started-with-git/ignoring-files
 
 # dependencies
+# Both spellings: the trailing-slash form does not ignore a *symlink* named
+# node_modules, which is how one got committed from a git worktree and then
+# replaced the real install with a loop pointing at itself.
+node_modules
 node_modules/
 
 # Expo

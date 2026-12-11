@@ -55,7 +55,7 @@ struct PlanProvider: TimelineProvider {
          * being rewritten, so nothing about the day has to change for the row
          * to leave.
          */
-        guard let held = RecentTap.current(now: now) else {
+        guard let held = TapHold.plan.current(now: now) else {
             completion(
                 Timeline(
                     entries: [PlanEntry(date: now, snapshot: snapshot, holding: nil)],
@@ -229,52 +229,8 @@ struct PlanRow: View {
     }
 }
 
-/// One row's own height, and the gap drawn under it.
-private let rowHeight: CGFloat = 22
-private let rowGap: CGFloat = 6
-/// What a row occupies when something follows it.
-private let rowPitch: CGFloat = rowHeight + rowGap
-/// The "+N more" line: SF 12pt, whose line height is a shade over fourteen.
-private let footerHeight: CGFloat = 15
-
 struct ChorusWidgetView: View {
     let entry: PlanEntry
-
-    /**
-     How many rows actually fit, measured rather than guessed.
-
-     It was `family == .systemLarge ? 7 : 3`, which left a large widget with
-     about three rows' worth of empty space under the list. Jake: *"The widget
-     also has a lot of blank space at the bottom for some reason even though
-     there's more room for tasks."*
-
-     Two numbers cannot be right across three families and every screen size
-     Apple ships, and the failure is silent in both directions — too few wastes
-     the space, too many clips the last row. `GeometryReader` gives the real
-     height, so this is arithmetic instead of a guess: subtract the "+N more"
-     line's own pitch so it never gets pushed off by the rows it describes, and
-     keep at least one row so a very short container still shows something.
-     */
-    private func visibleRows(in height: CGFloat, total: Int) -> Int {
-        /*
-         * `rowPitch` counts a row *and* the gap under it, so n rows occupy
-         * `n * rowPitch - rowGap` — there is no gap after the last one. The
-         * first version divided by the pitch without adding that gap back,
-         * and so lost a row whenever the remainder was at least `rowHeight`.
-         */
-        let withoutFooter = Int(((height + rowGap) / rowPitch).rounded(.down))
-        if withoutFooter >= total { return max(1, withoutFooter) }
-
-        /*
-         * Room for the "+N more" line, which needs its own height plus the gap
-         * above it — not a whole row's pitch, which is what the first version
-         * reserved. Over-reserving cost a second row, so a small widget showed
-         * two where three fit: fewer rows than the hard-coded number this
-         * replaced, while fixing a complaint about empty space.
-         */
-        let forRows = height + rowGap - (footerHeight + rowGap)
-        return max(1, Int((forRows / rowPitch).rounded(.down)))
-    }
 
     /**
      The rows worth a slot: what is left, plus whatever was just tapped.
@@ -329,7 +285,7 @@ struct ChorusWidgetView: View {
         else { return visible }
 
         /*
-         `visibleRows` returns `max(1, …)` on both paths and the caller only
+         `rowsThatFit` returns `max(1, …)` on both paths and the caller only
          renders when `candidates` is non-empty, so `prefix` is never empty
          here. Asserted rather than handled: an earlier version had an
          `if visible.isEmpty { return [row] }` arm, which was dead *and*
@@ -373,7 +329,7 @@ struct ChorusWidgetView: View {
                 } else {
                     let rows = candidates(snapshot)
                     GeometryReader { geometry in
-                        let shown = visibleRows(in: geometry.size.height, total: rows.count)
+                        let shown = rowsThatFit(in: geometry.size.height, total: rows.count)
                         VStack(alignment: .leading, spacing: 6) {
                             ForEach(windowed(rows, shown: shown)) { row in
                                 PlanRow(row: row)
@@ -420,12 +376,19 @@ struct ChorusWidgetView: View {
 // MARK: - Widget
 
 /**
- Both things this extension serves.
+ Everything this extension serves.
 
  A widget extension hosts every WidgetKit surface an app has, and a Live
  Activity is one — `PlanActivity` is in `PlanActivity.swift`. So `@main` moves
  to the bundle: two `@main` declarations in one target do not compile, and the
  bundle is the only place that can own it.
+
+ `RoutineWidget` is the second home-screen widget, in `RoutineWidget.swift`. It
+ reads its own snapshot file from the same App Group, so a chore tick cannot
+ spend one of the day's ~40–70 WidgetKit reloads redrawing a routine whose
+ content has not moved. A widget absent from this list is simply not offered in
+ the gallery, with nothing logged — which is the whole reason
+ `contract.test.ts` pins the membership of this body.
 
  ## Nothing here is wrapped in `if #available`, and that is load-bearing
 
@@ -451,6 +414,7 @@ struct ChorusWidgetView: View {
 struct ChorusWidgetBundle: WidgetBundle {
     var body: some Widget {
         ChorusWidget()
+        RoutineWidget()
         PlanActivity()
     }
 }

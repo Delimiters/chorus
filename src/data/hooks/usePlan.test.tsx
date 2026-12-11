@@ -53,11 +53,16 @@ let mockDismissals: { userId: string; occurrenceKey: string; dismissedOn: string
 let mockDismissFails = false;
 let mockDismissalGate: Promise<void> | null = null;
 let mockDismissalsFail = false;
+/** Makes the plan read fail, for the "unknown rather than empty" tests. */
+let mockEntriesFail = false;
 const mockDismissed: { occurrenceKey: string; userId: string }[] = [];
 const mockUndismissed: string[] = [];
 
 jest.mock('../api/plan', () => ({
-  listPlanEntries: jest.fn(async () => mockServer),
+  listPlanEntries: jest.fn(async () => {
+    if (mockEntriesFail) throw new Error('offline');
+    return mockServer;
+  }),
   movePlanEntry: jest.fn(async () => {}),
   /*
    * The dismissal side. Adding and removing both touch it now — a removal
@@ -157,6 +162,7 @@ jest.mock('@/stores/sessionStore', () => ({
 import {
   useAddToPlan,
   usePlanDismissals,
+  usePlanUnavailable,
   useRemoveFromPlan,
   useReorderPlan,
   useTheirPlanEntries,
@@ -962,5 +968,61 @@ describe('who gets credited for an add', () => {
     await waitFor(() => expect(mockWrites).toHaveLength(1));
 
     expect(mockWrites[0]).toMatchObject({ userId: THEM, addedBy: null });
+  });
+});
+
+/**
+ * "Unknown rather than empty", which is the distinction the widget and the
+ * card are built on.
+ *
+ * `usePlanEntries` returns `EMPTY` for loading, for a failed fetch and for a
+ * genuinely empty day alike. Anything that makes a *claim* out of that — the
+ * widget publishing "Nothing left today.", the lock-screen card tearing itself
+ * down, "Sam hasn't planned today" — needs the three told apart, and
+ * `isLoading` only tells apart two of them.
+ *
+ * The widget's own suite mocks this hook, so without these tests the `isError`
+ * term could be deleted with the whole `app` project staying green. It was
+ * checked: it could.
+ */
+describe('usePlanUnavailable', () => {
+  afterEach(() => {
+    mockEntriesFail = false;
+  });
+
+  it('is true while the read is in flight', async () => {
+    const { wrapper } = harness();
+    const { result } = renderHook(() => usePlanUnavailable(TODAY), { wrapper });
+    expect(result.current).toBe(true);
+    await waitFor(() => expect(result.current).toBe(false));
+  });
+
+  it('is false for a day that is genuinely empty', async () => {
+    mockServer = [];
+    const { wrapper } = harness();
+    const { result } = renderHook(() => usePlanUnavailable(TODAY), { wrapper });
+    await waitFor(() => expect(result.current).toBe(false));
+  });
+
+  /**
+   * The one `isLoading` gets wrong. TanStack sets it false once a query fails,
+   * leaving `data` undefined — so a failed read looks exactly like a loaded,
+   * empty one.
+   */
+  it('stays true when the read failed', async () => {
+    mockEntriesFail = true;
+    const { client, wrapper } = harness();
+    const { result } = renderHook(() => usePlanUnavailable(TODAY), { wrapper });
+
+    /*
+     * Waited on the *query's* status, not on the hook's value. Waiting on the
+     * hook passes on the first render, while the query is still loading, where
+     * every implementation returns true — the sibling test in
+     * `useFlags.test.tsx` was written that way and its mutation stayed green.
+     */
+    await waitFor(() => {
+      expect(client.getQueryState(qk.plan(HOUSE, FROM, TODAY))?.status).toBe('error');
+    });
+    expect(result.current).toBe(true);
   });
 });

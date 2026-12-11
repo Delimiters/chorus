@@ -102,7 +102,23 @@ export interface RoutineDay {
  * does not churn. The projector is given the window; `bucketSections` narrows
  * to the day.
  */
-export function useRoutineDay(on: CivilDate, options: { showOthers: boolean }): RoutineDay {
+export function useRoutineDay(
+  on: CivilDate,
+  options: {
+    readonly showOthers: boolean;
+    /**
+     * Whole weeks of history to fetch as well as the viewed week.
+     *
+     * Zero for a screen, which only renders one day and pages within a week
+     * without refetching. The home-screen widget needs more: it replays taps
+     * made before the app was last opened, and a tap made on the last day of a
+     * week and replayed after the day rolled over would find no matching
+     * occurrence — at which point the drain acknowledges the key and the tap is
+     * gone. The chore drain takes two weeks back for the same reason.
+     */
+    readonly weeksBack?: number;
+  },
+): RoutineDay {
   const householdId = useActiveHouseholdId();
   const userId = useUserId();
   const household = useHousehold();
@@ -114,9 +130,10 @@ export function useRoutineDay(on: CivilDate, options: { showOthers: boolean }): 
     safeDayStart(household.data?.dayStartsAtHour),
   );
 
+  const weeksBack = options.weeksBack ?? 0;
   const window: DateWindow = useMemo(
-    () => quantiseWindow(on, weekStartsOn, 0, 1),
-    [on, weekStartsOn],
+    () => quantiseWindow(on, weekStartsOn, weeksBack, 1),
+    [on, weekStartsOn, weeksBack],
   );
 
   const items = useRoutineItems();
