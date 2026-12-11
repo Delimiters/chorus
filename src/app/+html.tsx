@@ -11,6 +11,13 @@
 import { ScrollViewStyleReset } from 'expo-router/html';
 import type { PropsWithChildren } from 'react';
 
+const BACKGROUND = `
+  body { background-color: #F3F2EE; }
+  @media (prefers-color-scheme: dark) {
+    body { background-color: #121219; }
+  }
+`;
+
 export default function Root({ children }: PropsWithChildren) {
   return (
     <html lang="en">
@@ -37,6 +44,18 @@ export default function Root({ children }: PropsWithChildren) {
           scrollbar and a rubber-band at the wrong level.
         */}
         <ScrollViewStyleReset />
+        {/*
+          Paper before React mounts.
+
+          Nothing in the tree paints a background until the bundle has booted
+          and the theme has resolved, so the first paint is the browser's
+          white — a flash on every cold load, and a bright one against the
+          dark theme. These are `colors.paper` from `tokens.ts` for each
+          ground; they are duplicated here rather than imported because this
+          file is static HTML emitted at export time, with no theme context to
+          read. The `theme-color` metas above carry the same two values.
+        */}
+        <style dangerouslySetInnerHTML={{ __html: BACKGROUND }} />
       </head>
       <body>{children}</body>
     </html>
