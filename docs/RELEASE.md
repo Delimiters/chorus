@@ -313,6 +313,60 @@ Every one must be 200. `/today`, `/plan` and `/routines` are **not** routes —
 Today is `/`, and Routines is a segmented control on it — so a 404 there is
 correct rather than a regression.
 
+## When a phone is "unavailable"
+
+`xcrun devicectl list devices` printing `unavailable`, and `install app`
+answering *"The specified device was not found"*, reads like a network problem.
+It usually is not. **The state that matters is only in the JSON:**
+
+```bash
+xcrun devicectl list devices --json-output /tmp/dev.json
+jq -r '.result.devices[] | "\(.deviceProperties.name) \
+  tunnel=\(.connectionProperties.tunnelState) \
+  pairing=\(.connectionProperties.pairingState) \
+  transport=\(.connectionProperties.transportType // "none")"' /tmp/dev.json
+```
+
+| what it says | what it means |
+|---|---|
+| `pairing=unpaired` | The **Trust This Computer** prompt is waiting. Connect a cable, unlock the phone, tap Trust, enter the passcode. |
+| `pairing=paired`, `tunnel=unavailable` | A real reachability problem: the phone is off, asleep, or on a different network from the Mac. |
+| `pairing=paired`, `transport=wired` | Ready. Install. |
+
+The two top rows are **indistinguishable** in the plain text listing, which both
+print as `unavailable`.
+
+This cost three sessions. The phone was untrusted — an untrusted device cannot
+establish the remote-pairing tunnel, so wireless discovery fails as well, and it
+presented the whole time as "both phones are off the network" while they were
+sitting on the desk unlocked. The diagnosis went through Bonjour browsing,
+subnet scans and Developer Mode before a cable and one tap fixed it in seconds.
+
+**Xcode may also want to install device support on that first connection.**
+Jake, on plugging in: *"I think partially what happened with mine was I needed
+to update to connect to the phone, I got something saying so when I plugged"*.
+Xcode 16.4 shipped before iOS 26, so connecting a phone on a newer iOS prompts
+it to fetch the matching device-support files, and nothing works until that
+finishes. Accept the prompt; it is a one-off per iOS version.
+
+**Once trusted over a cable, wireless works.** Jake's phone went from
+`transport=none` to `transport=localNetwork` and installs over wifi now with no
+cable at all. So the cable is a one-time setup step, not the ongoing workflow —
+which is worth knowing before asking somebody to go and find one again.
+
+Wait for it with a loop on the JSON, not on the text:
+
+```bash
+until xcrun devicectl list devices --json-output /tmp/dev.json >/dev/null 2>&1 \
+  && jq -e '.result.devices[] | select(.connectionProperties.pairingState=="paired")' \
+       /tmp/dev.json >/dev/null 2>&1
+do sleep 5; done
+```
+
+A `grep -v unavailable` over the text listing misfires — the model column
+contains "iPhone 14" and the state column "unavailable" on the same line, and
+any transient difference in the output satisfies it.
+
 ## Version numbering
 
 `eas.json` sets `appVersionSource: remote` and `autoIncrement` on the production
