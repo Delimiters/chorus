@@ -15,6 +15,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 
 import { DEFAULT_POLICY, type ReminderPolicy } from '@/core/notify/plan';
+import { isInsistence, type RoutineInsistence } from '@/core/notify/insistence';
 import type { CivilTime } from '@/core/civil/types';
 import { BUCKETS, DEFAULT_BUCKET_TIMES, type TimeBucket } from '@/core/routines/buckets';
 
@@ -31,6 +32,8 @@ interface ReminderState {
   readonly setIncludeRoutines: (include: boolean) => void;
   readonly setBucketTime: (bucket: TimeBucket, time: CivilTime) => void;
   readonly setAnnounceNewChores: (announce: boolean) => void;
+  readonly setRoutineInsistence: (level: RoutineInsistence) => void;
+  readonly setWatchHousemateRoutine: (watch: boolean) => void;
   readonly hydrate: () => Promise<void>;
 }
 
@@ -43,6 +46,8 @@ interface Stored {
   includeRoutines?: boolean;
   bucketTimes?: Record<string, string>;
   announceNewChores?: boolean;
+  routineInsistence?: string;
+  watchHousemateRoutine?: boolean;
 }
 
 function persist(policy: ReminderPolicy): void {
@@ -54,6 +59,8 @@ function persist(policy: ReminderPolicy): void {
     includeRoutines: policy.includeRoutines,
     bucketTimes: policy.bucketTimes,
     announceNewChores: policy.announceNewChores,
+    routineInsistence: policy.routineInsistence,
+    watchHousemateRoutine: policy.watchHousemateRoutine,
   };
   // Fire and forget: a failed write costs a preference, not correctness, and
   // blocking a toggle on disk would make the switch feel broken.
@@ -100,6 +107,18 @@ export const useReminderStore = create<ReminderState>((set, get) => ({
     persist(policy);
   },
 
+  setRoutineInsistence: (routineInsistence) => {
+    const policy = { ...get().policy, routineInsistence };
+    set({ policy });
+    persist(policy);
+  },
+
+  setWatchHousemateRoutine: (watchHousemateRoutine) => {
+    const policy = { ...get().policy, watchHousemateRoutine };
+    set({ policy });
+    persist(policy);
+  },
+
   setBucketTime: (bucket, time) => {
     const policy = {
       ...get().policy,
@@ -135,6 +154,20 @@ export const useReminderStore = create<ReminderState>((set, get) => ({
               : {}),
             ...(typeof stored.announceNewChores === 'boolean'
               ? { announceNewChores: stored.announceNewChores }
+              : {}),
+            /*
+             * A membership test, not a `typeof`. The dial is four named notches
+             * and a stored string from a future version — or a hand-edited one —
+             * would otherwise be handed straight to `insistenceProfile`, which
+             * looks it up in a record and returns `undefined` for anything else.
+             * Every read of the profile would then throw, on launch, before any
+             * screen rendered.
+             */
+            ...(isInsistence(stored.routineInsistence)
+              ? { routineInsistence: stored.routineInsistence }
+              : {}),
+            ...(typeof stored.watchHousemateRoutine === 'boolean'
+              ? { watchHousemateRoutine: stored.watchHousemateRoutine }
               : {}),
             // Per bucket, and each one checked on its own: a stored blob from
             // before this setting existed is missing keys rather than

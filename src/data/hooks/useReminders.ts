@@ -24,7 +24,7 @@ import { planAllReminders } from '@/core/notify/routines';
 import { useUserId } from '@/stores/sessionStore';
 import { localTransport, notificationsAvailable } from '../notifications';
 import { useToday } from '../today';
-import { useHousehold } from './useHousehold';
+import { useHousehold, useMembers } from './useHousehold';
 import { quantiseWindow, useOccurrences } from './useOccurrences';
 import { useRoutineDay } from './useRoutines';
 
@@ -43,6 +43,7 @@ interface Options {
 export function useReminderSync({ policy, enabled = notificationsAvailable }: Options): void {
   const userId = useUserId();
   const household = useHousehold();
+  const members = useMembers();
   const timeZone = household.data?.timeZone ?? 'UTC';
   const dayStartsAtHour = safeDayStart(household.data?.dayStartsAtHour);
   const today = useToday(timeZone, dayStartsAtHour);
@@ -131,6 +132,27 @@ export function useReminderSync({ policy, enabled = notificationsAvailable }: Op
     choresError === null &&
     routinesError === null;
 
+  /**
+   * Housemate ids to display names, for the "how is their routine going" report.
+   *
+   * A name missing from this map means that person is not reported on, which is
+   * the safe direction and the reason it is a lookup rather than a flag — and
+   * it is the reason this is keyed on the roster rather than derived inside
+   * `core`, which has no business knowing what anybody is called.
+   *
+   * Their routine items only reach this phone when they have shared them, so
+   * this map being populated is not by itself permission to report; the
+   * database is what grants that. See `core/notify/watch.ts`.
+   */
+  const housemateNames = useMemo<Readonly<Record<string, string>>>(() => {
+    const map: Record<string, string> = {};
+    for (const member of members.data ?? []) {
+      if (member.userId === userId) continue;
+      map[member.userId] = member.displayName;
+    }
+    return map;
+  }, [members.data, userId]);
+
   const plan = useMemo<readonly PlannedReminder[]>(() => {
     if (!enabled || userId === null) return [];
     /**
@@ -150,8 +172,19 @@ export function useReminderSync({ policy, enabled = notificationsAvailable }: Op
       policy,
       dayStartsAtHour,
       insistChoreIds,
+      housemateNames,
     });
-  }, [enabled, items, routines, today, userId, policy, dayStartsAtHour, insistChoreIds]);
+  }, [
+    enabled,
+    items,
+    routines,
+    today,
+    userId,
+    policy,
+    dayStartsAtHour,
+    insistChoreIds,
+    housemateNames,
+  ]);
 
   /**
    * The plan the OS queue actually holds, or null for "I do not know".

@@ -80,10 +80,33 @@ export interface NagStep {
  * would have produced `24:30`, which the engine's own time parser rejects.
  */
 export function nagSteps(onDate: CivilDate, atTime: CivilTime): readonly NagStep[] {
+  return stepsFrom(onDate, atTime, NAG_OFFSETS);
+}
+
+/**
+ * The same, at whatever spacing the insistence dial asks for.
+ *
+ * Offsets are passed in rather than chosen here: a bucket means "sometime this
+ * morning", and how hard to push against a promise that loose is the dial's
+ * question, not this file's. See `insistence.ts`.
+ */
+export function stepsAt(
+  onDate: CivilDate,
+  atTime: CivilTime,
+  offsets: readonly number[],
+): readonly NagStep[] {
+  return stepsFrom(onDate, atTime, offsets);
+}
+
+function stepsFrom(
+  onDate: CivilDate,
+  atTime: CivilTime,
+  offsets: readonly number[],
+): readonly NagStep[] {
   const [hours, minutes] = atTime.split(':').map(Number) as [number, number];
   const start = hours * 60 + minutes;
 
-  return NAG_OFFSETS.map((offset, index) => {
+  return offsets.map((offset, index) => {
     const total = start + offset;
     const dayShift = Math.floor(total / (24 * 60));
     const within = total % (24 * 60);

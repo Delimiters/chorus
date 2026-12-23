@@ -41,6 +41,11 @@ import { notificationsAvailable } from '@/data/notifications';
 import { SectionHeader } from '@/design/ChoreRow';
 import { BackBar, Button, ErrorState, LoadingState, Stack, Txt } from '@/design/components';
 import { FieldGroup, SegmentedControl, Stepper } from '@/design/controls';
+import {
+  INSISTENCE_LEVELS,
+  describeInsistence,
+  type RoutineInsistence,
+} from '@/core/notify/insistence';
 import { useTheme } from '@/design/theme';
 import { radius, space } from '@/design/tokens';
 import { useReminderStore } from '@/stores/reminderStore';
@@ -79,6 +84,20 @@ const buildNumber =
     ? (Constants.expoConfig?.ios?.buildNumber ?? '—')
     : String(Constants.expoConfig?.android?.versionCode ?? '—');
 
+/**
+ * The dial's notches, in the reader's words.
+ *
+ * Here rather than in `core` because these are labels on a control, while
+ * `describeInsistence` is a statement about behaviour and has to stay true to
+ * the profile it is generated from.
+ */
+const INSISTENCE_LABELS: Readonly<Record<RoutineInsistence, string>> = {
+  off: 'Off',
+  gentle: 'Gentle',
+  insistent: 'Insistent',
+  relentless: 'Relentless',
+};
+
 export function SettingsScreen() {
   const { compactRows } = useViewPreference();
   const setCompactRows = useViewStore((state) => state.setCompactRows);
@@ -101,6 +120,8 @@ export function SettingsScreen() {
   const setEnabled = useReminderStore((s) => s.setEnabled);
   const setDefaultTime = useReminderStore((s) => s.setDefaultTime);
   const setIncludeUnassigned = useReminderStore((s) => s.setIncludeUnassigned);
+  const setRoutineInsistence = useReminderStore((s) => s.setRoutineInsistence);
+  const setWatchHousemateRoutine = useReminderStore((s) => s.setWatchHousemateRoutine);
   const setIncludeOthers = useReminderStore((s) => s.setIncludeOthers);
   const setIncludeRoutines = useReminderStore((s) => s.setIncludeRoutines);
   const setBucketTime = useReminderStore((s) => s.setBucketTime);
@@ -257,7 +278,7 @@ export function SettingsScreen() {
           Its own section, and pointedly not under "on this phone".
           
           Every other view preference here is per device. This one is on your
-          profile, because Jake and Emily want opposite answers and an account
+          profile, because two people can want opposite answers and an account
           is what tells them apart — filing it under a heading that says "this
           phone" would be a lie about where it lives and who it follows.
         */}
@@ -413,9 +434,63 @@ export function SettingsScreen() {
                     </>
                   ) : null}
 
+                  {policy.includeRoutines ? (
+                    <>
+                      <SectionHeader title="How hard to push" />
+                      {/*
+                        The dial, rather than a switch. Jake: *"I think maybe
+                        there should be a dial for how aggressive it is."*
+
+                        The description under it is generated from the profile
+                        in `core/notify/insistence.ts` rather than written here,
+                        so it cannot drift from what the notch actually does —
+                        `DECISIONS.md` has an entry about settings copy
+                        describing effects rather than reasoning, and a sentence
+                        typed beside a switch is exactly what drifts.
+                      */}
+                      <SegmentedControl
+                        label="How hard to push about your routine"
+                        segments={INSISTENCE_LEVELS.map((level) => ({
+                          value: level,
+                          label: INSISTENCE_LABELS[level],
+                        }))}
+                        value={policy.routineInsistence}
+                        onChange={setRoutineInsistence}
+                      />
+                      <Txt variant="small" tone="faint" style={{ paddingHorizontal: space.md }}>
+                        {describeInsistence(policy.routineInsistence)}
+                      </Txt>
+                      {policy.routineInsistence !== 'off' ? (
+                        <Txt variant="small" tone="faint" style={{ paddingHorizontal: space.md }}>
+                          Reminds you about every item, so you do not have to switch them on one by
+                          one. Ticking something off stops the rest next time this phone opens the
+                          app.
+                        </Txt>
+                      ) : null}
+                    </>
+                  ) : null}
+
                   <Txt variant="small" tone="faint" style={{ paddingHorizontal: space.md }}>
                     {`Your phone holds about ${MAX_PENDING} reminders at a time. Past that, the soonest ones win.`}
                   </Txt>
+
+                  <SectionHeader title="Your housemate" />
+                  {row(
+                    'Tell me how their routine is going',
+                    'One alert per part of their day, three hours after their own reminders, naming how much is left — and nothing at all when they have finished it. Only works for a housemate who has switched on “Share my routine”, and it makes a sound.',
+                    <Switch
+                      value={policy.watchHousemateRoutine}
+                      onValueChange={setWatchHousemateRoutine}
+                      accessibilityLabel="Tell me how their routine is going"
+                    />,
+                  )}
+                  {policy.watchHousemateRoutine ? (
+                    <Txt variant="small" tone="faint" style={{ paddingHorizontal: space.md }}>
+                      Counted when the alert was scheduled. If they finish after that, this phone
+                      cancels it the next time it opens the app — so a number here can be out of
+                      date if the phone has been asleep.
+                    </Txt>
+                  ) : null}
 
                   {/*
                     "New chores" used to be a switch here. It wrote a
