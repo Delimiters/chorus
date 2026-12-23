@@ -18,7 +18,7 @@
 import Constants from 'expo-constants';
 import { useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
-import { Platform, ScrollView, Switch, View } from 'react-native';
+import { Platform, ScrollView, Switch, View, Pressable } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import {
@@ -40,12 +40,9 @@ import {
 import { notificationsAvailable } from '@/data/notifications';
 import { SectionHeader } from '@/design/ChoreRow';
 import { BackBar, Button, ErrorState, LoadingState, Stack, Txt } from '@/design/components';
+import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { FieldGroup, SegmentedControl, Stepper } from '@/design/controls';
-import {
-  INSISTENCE_LEVELS,
-  describeInsistence,
-  type RoutineInsistence,
-} from '@/core/notify/insistence';
+import { INSISTENCE_LEVELS, describeInsistence, insistenceLabel } from '@/core/notify/insistence';
 import { useTheme } from '@/design/theme';
 import { radius, space } from '@/design/tokens';
 import { useReminderStore } from '@/stores/reminderStore';
@@ -83,20 +80,6 @@ const buildNumber =
   Platform.OS === 'ios'
     ? (Constants.expoConfig?.ios?.buildNumber ?? '—')
     : String(Constants.expoConfig?.android?.versionCode ?? '—');
-
-/**
- * The dial's notches, in the reader's words.
- *
- * Here rather than in `core` because these are labels on a control, while
- * `describeInsistence` is a statement about behaviour and has to stay true to
- * the profile it is generated from.
- */
-const INSISTENCE_LABELS: Readonly<Record<RoutineInsistence, string>> = {
-  off: 'Off',
-  gentle: 'Gentle',
-  insistent: 'Insistent',
-  relentless: 'Relentless',
-};
 
 export function SettingsScreen() {
   const { compactRows } = useViewPreference();
@@ -436,35 +419,67 @@ export function SettingsScreen() {
 
                   {policy.includeRoutines ? (
                     <>
-                      <SectionHeader title="How hard to push" />
+                      <SectionHeader title="Reminding you about your routine" />
                       {/*
-                        The dial, rather than a switch. Jake: *"I think maybe
-                        there should be a dial for how aggressive it is."*
+                        A list with a description on every option, not a
+                        segmented control with one caption under it.
 
-                        The description under it is generated from the profile
-                        in `core/notify/insistence.ts` rather than written here,
-                        so it cannot drift from what the notch actually does —
-                        `DECISIONS.md` has an entry about settings copy
-                        describing effects rather than reasoning, and a sentence
-                        typed beside a switch is exactly what drifts.
+                        Jake: *"Just make sure the setting options are clear and
+                        coherent; you have a habit of making cryptic settings
+                        labels."* The first version was four adjectives —
+                        Gentle, Insistent, Relentless — which is a coherent
+                        scale of feeling that says nothing about what any of
+                        them do, and a single caption under a segmented control
+                        makes the reader click through the options to find out.
+
+                        Both the names and the descriptions come from
+                        `core/notify/insistence.ts`, beside the behaviour they
+                        describe, so neither can drift from it.
                       */}
-                      <SegmentedControl
-                        label="How hard to push about your routine"
-                        segments={INSISTENCE_LEVELS.map((level) => ({
-                          value: level,
-                          label: INSISTENCE_LABELS[level],
-                        }))}
-                        value={policy.routineInsistence}
-                        onChange={setRoutineInsistence}
-                      />
-                      <Txt variant="small" tone="faint" style={{ paddingHorizontal: space.md }}>
-                        {describeInsistence(policy.routineInsistence)}
-                      </Txt>
+                      {INSISTENCE_LEVELS.map((level) => {
+                        const selected = policy.routineInsistence === level;
+                        return (
+                          <Pressable
+                            key={level}
+                            onPress={() => setRoutineInsistence(level)}
+                            accessibilityRole="radio"
+                            accessibilityState={{ selected }}
+                            accessibilityLabel={insistenceLabel(level)}
+                            accessibilityHint={describeInsistence(level)}
+                            style={{
+                              flexDirection: 'row',
+                              alignItems: 'flex-start',
+                              gap: space.md,
+                              // The whole row is the target, and it clears the
+                              // 44pt minimum on its own without a minHeight.
+                              paddingVertical: space.md,
+                              paddingHorizontal: space.md,
+                              borderRadius: radius.md,
+                              backgroundColor: selected ? colors.raised : colors.sunken,
+                            }}
+                          >
+                            <View style={{ flex: 1, gap: 2 }}>
+                              <Txt variant="body">{insistenceLabel(level)}</Txt>
+                              <Txt variant="small" tone="faint">
+                                {describeInsistence(level)}
+                              </Txt>
+                            </View>
+                            {selected ? (
+                              <MaterialCommunityIcons
+                                name="check"
+                                size={20}
+                                color={colors.text}
+                                accessibilityElementsHidden
+                              />
+                            ) : null}
+                          </Pressable>
+                        );
+                      })}
                       {policy.routineInsistence !== 'off' ? (
                         <Txt variant="small" tone="faint" style={{ paddingHorizontal: space.md }}>
-                          Reminds you about every item, so you do not have to switch them on one by
-                          one. Ticking something off stops the rest next time this phone opens the
-                          app.
+                          You do not need to switch items on one by one — these cover all of them.
+                          Ticking something off stops the rest of its reminders next time this phone
+                          opens the app.
                         </Txt>
                       ) : null}
                     </>
@@ -474,21 +489,21 @@ export function SettingsScreen() {
                     {`Your phone holds about ${MAX_PENDING} reminders at a time. Past that, the soonest ones win.`}
                   </Txt>
 
-                  <SectionHeader title="Your housemate" />
+                  <SectionHeader title="Your housemate's routine" />
                   {row(
-                    'Tell me how their routine is going',
-                    'One alert per part of their day, three hours after their own reminders, naming how much is left — and nothing at all when they have finished it. Only works for a housemate who has switched on “Share my routine”, and it makes a sound.',
+                    'Tell me what they have left to do',
+                    'Three hours after each part of their day, you get one alert saying how many items they have left — and nothing at all if they have finished. Makes a sound. Only works if they have switched on “Share my routine”.',
                     <Switch
                       value={policy.watchHousemateRoutine}
                       onValueChange={setWatchHousemateRoutine}
-                      accessibilityLabel="Tell me how their routine is going"
+                      accessibilityLabel="Tell me what they have left to do"
                     />,
                   )}
                   {policy.watchHousemateRoutine ? (
                     <Txt variant="small" tone="faint" style={{ paddingHorizontal: space.md }}>
-                      Counted when the alert was scheduled. If they finish after that, this phone
-                      cancels it the next time it opens the app — so a number here can be out of
-                      date if the phone has been asleep.
+                      The number is counted when the alert is scheduled. If they finish after that,
+                      this phone cancels the alert next time you open the app — so if your phone has
+                      been asleep, the number you see can be out of date.
                     </Txt>
                   ) : null}
 

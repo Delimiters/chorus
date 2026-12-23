@@ -32,6 +32,7 @@ import { MAX_NAGGING_PER_DAY, NAG_OFFSETS } from './insist';
 import {
   INSISTENCE_LEVELS,
   describeInsistence,
+  insistenceLabel,
   insistenceProfile,
   isInsistence,
   type RoutineInsistence,
@@ -530,13 +531,53 @@ describe('the dial', () => {
    * an entry about settings copy describing effects rather than reasoning.
    */
   it('describes what it will actually do', () => {
-    expect(describeInsistence('off')).toContain('individually');
-    expect(describeInsistence('gentle')).toContain('everything in your routine');
-    expect(describeInsistence('gentle')).not.toContain('Focus');
+    expect(describeInsistence('off')).toContain('one by one');
+    expect(describeInsistence('gentle')).toContain('every item in your routine');
+    expect(describeInsistence('gentle')).toContain('Silent');
     expect(describeInsistence('insistent')).toContain('2 more times');
     expect(describeInsistence('insistent')).toContain('Focus');
     expect(describeInsistence('relentless')).toContain('4 more times');
+    expect(describeInsistence('relentless')).toContain('set time');
     expect(describeInsistence('relentless')).toContain('2 days ahead');
+  });
+
+  /**
+   * Every notch has a name that says what changes, and a description of its
+   * own.
+   *
+   * Jake: *"you have a habit of making cryptic settings labels."* The first
+   * version was Off / Gentle / Insistent / Relentless — a scale of feeling
+   * that says nothing about what any of them do. These assert that the names
+   * are distinct, concrete, and not the adjectives they replaced.
+   */
+  it('names each notch after what it changes', () => {
+    const labels = INSISTENCE_LEVELS.map(insistenceLabel);
+    expect(new Set(labels).size).toBe(labels.length);
+    expect(labels).toEqual([
+      'Off',
+      'Everything, once',
+      'Everything, and ask again',
+      'Everything, and keep on at me',
+    ]);
+    for (const vague of ['Gentle', 'Insistent', 'Relentless']) {
+      expect(labels).not.toContain(vague);
+    }
+  });
+
+  it('gives every notch its own description, not just the selected one', () => {
+    const described = INSISTENCE_LEVELS.map(describeInsistence);
+    expect(new Set(described).size).toBe(described.length);
+    for (const text of described) {
+      expect(text.length).toBeGreaterThan(30);
+      expect(text.endsWith('.')).toBe(true);
+    }
+  });
+
+  it('says whether each notch makes a sound, either way', () => {
+    for (const level of INSISTENCE_LEVELS.filter((l) => l !== 'off')) {
+      const text = describeInsistence(level);
+      expect(text).toContain(insistenceProfile(level).audible ? 'Makes a sound' : 'Silent');
+    }
   });
 });
 

@@ -46,12 +46,15 @@ pending notifications and **drops the excess without a word** — a notch that
 overran would present as a working feature that quietly stopped mentioning the
 evening.
 
-| notch | everything reminds | bucket rungs | timed ladders | days ahead | audible |
+| notch | what it is called | bucket rungs | timed ladders | days ahead | audible |
 |---|---|---|---|---|---|
-| `off` | no | 1 | per item | 3 | no |
-| `gentle` | **yes** | 1 | per item | 3 | no |
-| `insistent` | yes | **3** — 0/45/120 min | per item | 3 | **yes** |
-| `relentless` | yes | **5** — 0/20/45/90/150 | **yes, rationed** | **2** | yes |
+| `off` | Off | 1 | per item | 3 | no |
+| `gentle` | Everything, once | 1 | per item | 3 | no |
+| `insistent` | Everything, and ask again | **3** — 0/45/120 min | per item | 3 | **yes** |
+| `relentless` | Everything, and keep on at me | **5** — 0/20/45/90/150 | **yes, rationed** | **2** | yes |
+
+Every notch but `off` reminds about **every** item, which is the whole point of
+the first step up.
 
 **`gentle` is the coverage notch and probably the one most people want.** It
 takes her from nine notifications a day to twelve covering all twenty-nine
@@ -143,10 +146,29 @@ string returns `undefined` and every read of it throws — on launch, from a
 preferences blob, before a screen renders. A `typeof value === 'string'` check
 would have admitted exactly that.
 
-The settings description is **generated from the profile** rather than written
-beside the control, so it cannot drift from what the notch does.
+## The labels, which were wrong first time
+
+The notches shipped as **Off / Gentle / Insistent / Relentless** and that was a
+mistake. Jake: *"Just make sure the setting options are clear and coherent; you
+have a habit of making cryptic settings labels."*
+
+Those four are a coherent scale of *feeling* and say nothing about what changes.
+Nothing in them tells you that the second notch is the one covering every item,
+or that the fourth plans two days instead of three. A reader deciding between
+them sees four adjectives and picks blind.
+
+They are now named for what they do — **Off**, **Everything, once**,
+**Everything, and ask again**, **Everything, and keep on at me** — and the
+control is a **list with a description on every option**, not a segmented
+control with one caption underneath. A single caption makes the reader click
+through the options to find out what they are, which is the same problem one
+step along.
+
+Both the names and the descriptions live in `insistence.ts` beside the profile
+they describe and are **generated from it**, so neither can drift.
 `docs/DECISIONS.md` has an entry about settings copy describing effects rather
-than reasoning; a sentence typed next to a switch is the thing that drifts.
+than reasoning; a label typed next to a control is the thing that outlives the
+behaviour it described.
 
 ## Verification
 

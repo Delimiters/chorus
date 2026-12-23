@@ -122,34 +122,70 @@ export function isInsistence(value: unknown): value is RoutineInsistence {
 }
 
 /**
- * What the dial says it will do, in the reader's terms.
+ * What each notch is called, in the reader's terms.
  *
- * In `core` rather than the settings screen because it has to stay true to
- * `PROFILES`, and a sentence written beside a switch drifts from the switch —
- * `docs/DECISIONS.md` has an entry about settings copy describing effects
- * rather than reasoning, and this is the mechanism for keeping it honest.
+ * Named for **what changes**, not for how loud it feels. The first version was
+ * `Off / Gentle / Insistent / Relentless` — a coherent scale of feeling that
+ * says nothing about what any of them do, so nothing told you that the second
+ * notch is the one covering every item. Jake: *"Just make sure the setting
+ * options are clear and coherent; you have a habit of making cryptic settings
+ * labels."*
+ *
+ * Beside the profile rather than in the settings screen so the two cannot
+ * drift: a label typed next to a control outlives the behaviour it described.
+ */
+export function insistenceLabel(level: RoutineInsistence): string {
+  switch (level) {
+    case 'off':
+      return 'Off';
+    case 'gentle':
+      return 'Everything, once';
+    case 'insistent':
+      return 'Everything, and ask again';
+    case 'relentless':
+      return 'Everything, and keep on at me';
+  }
+}
+
+/**
+ * What the notch will actually do, in full.
+ *
+ * Generated from `PROFILES` rather than written out, so it stays true to the
+ * behaviour — `docs/DECISIONS.md` has an entry about settings copy describing
+ * effects rather than reasoning, and this is the mechanism that keeps it
+ * honest.
+ *
+ * **Every notch gets one, not just the selected one.** A control with a single
+ * caption underneath makes the reader click through the options to find out
+ * what they are, which is the cryptic-label problem one step along.
  */
 export function describeInsistence(level: RoutineInsistence): string {
   const profile = PROFILES[level];
   const repeats = profile.bucketOffsets.length - 1;
 
-  if (level === 'off') return 'Only the items you have switched on individually.';
+  if (level === 'off') {
+    return 'Only the routine items you have switched on one by one.';
+  }
 
-  const parts = ['Reminds you about everything in your routine'];
+  const parts = ['Reminds you about every item in your routine, once for each part of the day'];
   if (repeats > 0) {
     parts.push(
       repeats === 1
-        ? 'and asks once more about each part of the day'
-        : `and asks ${String(repeats)} more times about each part of the day`,
+        ? 'then asks once more if there is anything left'
+        : `then asks ${String(repeats)} more times if there is anything left`,
     );
   }
-  if (profile.ladderTimed) parts.push('with a repeating alert on timed items');
-  const sentence = `${parts.join(', ')}.`;
+  if (profile.ladderTimed) {
+    parts.push('and repeats itself on anything with a set time');
+  }
 
-  const loud = profile.audible ? ' Makes a sound and breaks through Focus.' : '';
+  const sentence = `${parts.join(', ')}.`;
+  const loud = profile.audible
+    ? ' Makes a sound and comes through even in a Focus mode.'
+    : ' Silent, like the other reminders.';
   const horizon =
     profile.horizonDays < 3
-      ? ` Plans ${String(profile.horizonDays)} days ahead rather than 3.`
+      ? ` Only plans ${String(profile.horizonDays)} days ahead, because it uses more of the reminders your phone can hold.`
       : '';
   return `${sentence}${loud}${horizon}`;
 }
