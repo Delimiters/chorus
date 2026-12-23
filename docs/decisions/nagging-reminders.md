@@ -24,7 +24,14 @@ so it is available to this household today.
 It needs: a Swift module, `NSAlarmKitUsageDescription` in `Info.plist`, a runtime
 `AlarmManager.shared.requestAuthorization()` prompt, and a widget extension —
 the Live Activity metadata types have to be identical across the app and the
-extension target. Notably it needs **no entitlement from Apple**, which is the
+extension target.
+
+> **Two claims in this section were later found to be wrong, in our favour.** The
+> widget extension is required only for *countdown* presentations, which Chorus
+> does not want, and a daily item is **one** standing alarm repeating weekly
+> rather than one per day — so alarms sidestep the notification budget entirely.
+> Read `docs/decisions/alarmkit-what-the-docs-actually-say.md`, taken from the
+> API itself, before working from this paragraph. Notably it needs **no entitlement from Apple**, which is the
 usual blocker for this kind of thing. Practical gotchas worth keeping: the
 concurrent-alarm limit is undocumented (one shipping app caps at 30 and says how
 many it dropped rather than silently omitting them), alarm ids must be

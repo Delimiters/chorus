@@ -13,7 +13,9 @@ import type { CivilDate } from '../civil/types';
 import type { ProjectedOccurrence } from '../occurrence/types';
 import { describeBucket, fallsOnNextCalendarDay, type TimeBucket } from '../routines/buckets';
 import type { RoutineOccurrence } from '../routines/project';
-import { MAX_NAGGING_PER_DAY, nagBody, nagSteps } from './insist';
+import { MAX_NAGGING_PER_DAY, nagBody, nagSteps, stepsAt } from './insist';
+import { insistenceProfile } from './insistence';
+import { planRoutineWatch } from './watch';
 import {
   capReminders,
   keepAliveFor,
@@ -40,6 +42,32 @@ export const ROUTINE_HORIZON_DAYS = 3;
  * household with many chores cannot silence a routine.
  */
 export const ROUTINE_SHARE = 20;
+
+/**
+ * The routine share when the insistent mode is on.
+ *
+ * Measured against the routine it was built for rather than chosen round:
+ * a twenty-nine-item routine costs nine timed reminders plus twelve rungs across
+ * today's three buckets, then twelve a day for the two days after — forty-five.
+ * A fourth bucket takes it to forty-eight.
+ *
+ * Chores take what is left, which on her phone is the right way round: turning
+ * the mode on *is* the statement that the routine matters more than the
+ * reminder about Thursday's bins. `capReminders` keeps the soonest either way,
+ * so the overrun is always the furthest-out reminder rather than today's.
+ */
+export const INSISTENT_ROUTINE_SHARE = 48;
+
+/**
+ * Slots kept for "how is my housemate's routine going".
+ *
+ * At most one per bucket per housemate per day, today only — four in this
+ * household, eight for a bigger one. Small enough not to need balancing against
+ * anything, and reserved rather than pooled so it cannot be silently crowded
+ * out: a report that sometimes does not arrive is worse than one that never
+ * does, because the absence reads as "nothing outstanding".
+ */
+export const WATCH_SHARE = 8;
 
 /**
  * Sixty minus the keep-alive.
@@ -86,15 +114,30 @@ export function planRoutineReminders(input: {
   const { occurrences, today, userId, policy } = input;
   if (!policy.enabled || !policy.includeRoutines) return [];
   const naggedOn = input.naggedOn ?? new Map<CivilDate, number>();
+  const dial = insistenceProfile(policy.routineInsistence);
 
-  const horizonEnd = addDays(today, ROUTINE_HORIZON_DAYS);
+  /*
+   * The dial may shorten the horizon. At the loudest notch the extra asking is
+   * paid for by planning two days instead of three — laddering the timed items
+   * as well does not fit beside three days of everything else, and at that
+   * notch what matters is today. See `insistence.ts`.
+   */
+  const horizonEnd = addDays(today, Math.min(ROUTINE_HORIZON_DAYS, dial.horizonDays));
 
   const candidates = occurrences.filter((occ) => {
     // Yours only. A local notification fires on the phone that scheduled it, so
     // planning somebody else's routine would buzz the wrong person — and their
     // routine is theirs to be reminded about.
     if (occ.ownerId !== userId) return false;
-    if (!occ.remind) return false;
+    /*
+     * The per-item switch, unless the insistent mode has overridden it.
+     *
+     * Overridden rather than read, because the mode exists precisely because
+     * turning `remind` on item by item is the friction nobody gets through:
+     * nineteen of a twenty-nine-item routine had it off, so the whole
+     * notification layer was silent for two thirds of her routine.
+     */
+    if (!occ.remind && !dial.remindEverything) return false;
     if (occ.status === 'completed') return false;
     // Never the past: a reminder about a routine you missed on Tuesday helps
     // nobody, and the item is marked missed on its own day already.
@@ -130,7 +173,17 @@ export function planRoutineReminders(input: {
        * of the day, and laddering a shared notification would keep nagging
        * about things already ticked.
        */
-      const ladder = occ.nagUntilDone ? nagSteps(onDate, occ.timeOfDay) : [];
+      /*
+       * The item's own switch, or every timed item once the dial asks for it.
+       *
+       * Rationed either way by `MAX_NAGGING_PER_DAY` and the same shared count,
+       * because six items can share one minute and six ladders from it
+       * minute is thirty-six notifications for one morning. Past the ration an
+       * item still gets its single reminder, so the dial degrades rather than
+       * failing — which is the behaviour the per-item switch already had.
+       */
+      const wantsLadder = occ.nagUntilDone || dial.ladderTimed;
+      const ladder = wantsLadder ? nagSteps(onDate, occ.timeOfDay) : [];
       const touched = [...new Set(ladder.map((step) => step.onDate))];
       const laddered =
         ladder.length > 0 &&
@@ -172,26 +225,76 @@ export function planRoutineReminders(input: {
   }
 
   for (const [key, group] of grouped) {
-    planned.push({
-      id: `${BUCKET_PREFIX}${key}`,
-      // The bucket, not an item: tapping it should open the day rather than one
-      // of several things it is about.
+    const body = group.count === 1 ? '1 thing to do' : `${group.count} things to do`;
+    // The bucket, not an item: tapping it should open the day rather than one
+    // of several things it is about.
+    const base = {
       choreId: group.bucket,
       title: `${describeBucket(group.bucket)} routine`,
-      body: group.count === 1 ? '1 thing to do' : `${group.count} things to do`,
-      /*
-       * Through the same next-calendar-day rule the timed path above uses.
-       *
-       * A bucket's reminder time is configurable, so Night's can be set to
-       * 02:00 — and 02:00 belongs to the routine day that began the previous
-       * morning. Without this it was scheduled against the day itself, almost
-       * twenty-four hours early, and for today's bucket that instant is already
-       * past, so the transport dropped it and the reminder never arrived. The
-       * timed path has had the guard since it shipped; this one never got it.
-       */
-      onDate: fallsOnNextCalendarDay(policy.bucketTimes[group.bucket])
-        ? addDays(group.date, 1)
-        : group.date,
+      body,
+    };
+    /*
+     * Through the same next-calendar-day rule the timed path above uses.
+     *
+     * A bucket's reminder time is configurable, so Night's can be set to
+     * 02:00 — and 02:00 belongs to the routine day that began the previous
+     * morning. Without this it was scheduled against the day itself, almost
+     * twenty-four hours early, and for today's bucket that instant is already
+     * past, so the transport dropped it and the reminder never arrived.
+     */
+    const onDate = fallsOnNextCalendarDay(policy.bucketTimes[group.bucket])
+      ? addDays(group.date, 1)
+      : group.date;
+
+    /**
+     * **Today's buckets keep asking, in the insistent mode.**
+     *
+     * Today only, and that is a budget decision with a reason behind it. A
+     * ladder on Thursday's morning is asking somebody to do something they
+     * cannot do yet — nothing has gone wrong, so there is nothing to insist
+     * about — and it would triple the cost of the mode for no one's benefit.
+     *
+     * Four buckets at three steps is twelve notifications; `capReminders`
+     * keeps the soonest, so a routine long enough to overrun the queue loses
+     * its furthest-out reminders rather than today's asking.
+     *
+     * **The count is fixed when this is planned, not when it fires.** A second
+     * step saying "4 things to do" after three of them are done is the honest
+     * limit of scheduling ahead: `reconcile()` re-plans and corrects it the
+     * next time the app renders, which on a phone in a pocket may be after the
+     * ladder has finished. Live counts need a push, which
+     * `docs/decisions/nagging-reminders.md` already names as the fix for the
+     * same problem on the chore ladder.
+     */
+    if (dial.bucketOffsets.length > 1 && compareCivil(group.date, today) === 0) {
+      for (const step of stepsAt(onDate, policy.bucketTimes[group.bucket], dial.bucketOffsets)) {
+        planned.push({
+          ...base,
+          // Every step needs its own id: the transport schedules by id, so two
+          // sharing one are a single notification.
+          id:
+            step.index === 0
+              ? `${BUCKET_PREFIX}${key}`
+              : `${BUCKET_PREFIX}${key}#${String(step.index)}`,
+          body: nagBody(body, step.index),
+          onDate: step.onDate,
+          atTime: step.atTime,
+          /*
+           * Loud only where the dial says so. `gentle` is the *coverage* notch,
+           * not a louder one: it exists because nineteen of twenty-nine items
+           * were silent, and somebody who wants to be told about everything has
+           * not thereby asked to be shouted at.
+           */
+          ...(dial.audible ? { insistent: true } : {}),
+        });
+      }
+      continue;
+    }
+
+    planned.push({
+      ...base,
+      id: `${BUCKET_PREFIX}${key}`,
+      onDate,
       // The chosen reminder time, not the bucket boundary. Morning begins at
       // 05:00 because the day does; that is not when anyone wants telling.
       atTime: policy.bucketTimes[group.bucket],
@@ -233,6 +336,15 @@ export function planAllReminders(input: {
   readonly dayStartsAtHour: number;
   /** Chores that keep asking until done; see `insist.ts`. */
   readonly insistChoreIds?: ReadonlySet<string>;
+  /**
+   * Housemate ids to display names, for `watchHousemateRoutine`.
+   *
+   * Optional and empty by default, so every existing caller compiles unchanged
+   * and the golden "did I break chore reminders" fixture stays byte-identical.
+   * A name missing from it means that person is not reported on — which is the
+   * safe direction, and the reason it is a lookup rather than a flag.
+   */
+  readonly housemateNames?: Readonly<Record<string, string>>;
 }): readonly PlannedReminder[] {
   const { chores, routines, today, userId, policy, dayStartsAtHour } = input;
   if (!policy.enabled) return [];
@@ -265,19 +377,49 @@ export function planAllReminders(input: {
     naggedOn,
   });
 
+  /**
+   * How your housemate's routine is going, from the same occurrence list.
+   *
+   * It reads *their* items out of `routines`, which hold only what they have
+   * chosen to share — so this produces nothing at all unless they have. See
+   * `watch.ts`.
+   */
+  const watchPlan = planRoutineWatch({
+    occurrences: routines,
+    today,
+    userId,
+    policy,
+    names: input.housemateNames ?? {},
+  });
+
   const nearestFirst = (a: PlannedReminder, b: PlannedReminder): number =>
     toEpochDay(a.onDate) - toEpochDay(b.onDate) || a.atTime.localeCompare(b.atTime);
 
   const routinesSorted = [...routinePlan].sort(nearestFirst);
   const choresSorted = [...chorePlan].sort(nearestFirst);
+  const watchSorted = [...watchPlan].sort(nearestFirst);
 
-  // Give routines their share, then let chores have everything left — and if
-  // routines did not use their share, chores get the remainder too.
-  const routineQuota = Math.min(ROUTINE_SHARE, routinesSorted.length);
-  const routinesKept = routinesSorted.slice(0, routineQuota);
-  const choresKept = choresSorted.slice(0, Math.max(0, MERGE_BUDGET - routinesKept.length));
+  /*
+   * The watch is reserved first and is never traded away, because it is at most
+   * four notifications and because its silence is load-bearing: this feature
+   * says nothing on a day that went well, so one dropped by a quota would read
+   * as "nothing outstanding" rather than as a missing reminder.
+   */
+  const watchKept = watchSorted.slice(0, WATCH_SHARE);
 
-  const merged = capReminders([...choresKept, ...routinesKept]);
+  // Then routines take their share, and chores have everything left — including
+  // whatever the routines did not use.
+  const routineShare = policy.routineInsistence === 'off' ? ROUTINE_SHARE : INSISTENT_ROUTINE_SHARE;
+  const routinesKept = routinesSorted.slice(
+    0,
+    Math.max(0, Math.min(routineShare, MERGE_BUDGET - watchKept.length)),
+  );
+  const choresKept = choresSorted.slice(
+    0,
+    Math.max(0, MERGE_BUDGET - routinesKept.length - watchKept.length),
+  );
+
+  const merged = capReminders([...choresKept, ...routinesKept, ...watchKept]);
   const keepAlive = keepAliveFor(merged, policy);
   return keepAlive === null ? merged : [...merged, keepAlive];
 }

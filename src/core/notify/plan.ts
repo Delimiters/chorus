@@ -17,6 +17,7 @@ import { addDays, compareCivil, toEpochDay } from '../civil/date';
 import type { CivilDate, CivilTime } from '../civil/types';
 import type { ProjectedOccurrence } from '../occurrence/types';
 import { DEFAULT_BUCKET_TIMES, type TimeBucket } from '../routines/buckets';
+import type { RoutineInsistence } from './insistence';
 
 /**
  * iOS keeps at most 64 pending local notifications per app and silently drops
@@ -94,6 +95,39 @@ export interface ReminderPolicy {
    * day the account exists, the answer to "did they want this" is already
    * here rather than defaulted for them.
    */
+  /**
+   * How hard the app pushes about your routine — "ADHD mode", as a dial.
+   *
+   * Asked for as a mode somebody can turn on so the app really pushes them to
+   * finish their routine items, then: *"I think maybe there should be a dial for
+   * how aggressive it is."*
+   *
+   * The notches and what each costs are in `insistence.ts`. The short version:
+   * `remind` was off for nineteen of a twenty-nine-item routine and
+   * `nagUntilDone` for all of them, so the machinery that already existed was
+   * reaching a third of her routine — and an item naming only a part of the day
+   * could not repeat at all, which is twenty of hers.
+   *
+   * Device-local like the rest of this policy, which is correct rather than
+   * convenient: a local notification fires on the phone that scheduled it, so
+   * this is a property of a phone, not of a person in a household.
+   */
+  readonly routineInsistence: RoutineInsistence;
+  /**
+   * Tell me how my housemate's routine is going.
+   *
+   * Jake: *"I need some way of being notified about it so that I can hold her
+   * accountable and make sure she actually did it."*
+   *
+   * **It is readable only because she shares it.** `share_routine` on
+   * `household_members` is hers to set and is already on; with it off, RLS
+   * returns none of her items, the planner sees nothing and this produces
+   * nothing. So the switch cannot be turned into a way of watching somebody who
+   * has not agreed to it — the database decides, not this flag.
+   *
+   * Today only, and after a grace window. See `core/notify/watch.ts`.
+   */
+  readonly watchHousemateRoutine: boolean;
   readonly announceNewChores: boolean;
   /** How many days ahead to plan. Bounded so the queue cannot run away. */
   readonly horizonDays: number;
@@ -106,6 +140,13 @@ export const DEFAULT_POLICY: ReminderPolicy = {
   includeOthers: false,
   includeRoutines: true,
   bucketTimes: DEFAULT_BUCKET_TIMES,
+  /*
+   * Both off by default. The dial is deliberately loud past `gentle` and the
+   * watch notification is about another person; neither is something to switch
+   * on for somebody without their asking.
+   */
+  routineInsistence: 'off',
+  watchHousemateRoutine: false,
   announceNewChores: true,
   horizonDays: 30,
 };

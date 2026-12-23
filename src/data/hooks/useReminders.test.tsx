@@ -92,8 +92,11 @@ jest.mock('./useRoutines', () => ({
 }));
 
 const mockHousehold = { data: undefined as unknown };
+/** The roster, for the housemate names the watch report is worded from. */
+const mockMembers = { data: [] as { userId: string; displayName: string }[] };
 jest.mock('./useHousehold', () => ({
   useHousehold: () => mockHousehold,
+  useMembers: () => mockMembers,
 }));
 
 jest.mock('@/stores/sessionStore', () => ({
@@ -178,6 +181,7 @@ beforeEach(() => {
   mockRoutines.isLoading = true;
   mockRoutines.error = null;
   mockHousehold.data = undefined;
+  mockMembers.data = [];
 });
 
 afterEach(async () => {

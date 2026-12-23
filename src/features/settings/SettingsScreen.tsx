@@ -18,7 +18,7 @@
 import Constants from 'expo-constants';
 import { useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
-import { Platform, ScrollView, Switch, View } from 'react-native';
+import { Platform, ScrollView, Switch, View, Pressable } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import {
@@ -40,7 +40,9 @@ import {
 import { notificationsAvailable } from '@/data/notifications';
 import { SectionHeader } from '@/design/ChoreRow';
 import { BackBar, Button, ErrorState, LoadingState, Stack, Txt } from '@/design/components';
+import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { FieldGroup, SegmentedControl, Stepper } from '@/design/controls';
+import { INSISTENCE_LEVELS, describeInsistence, insistenceLabel } from '@/core/notify/insistence';
 import { useTheme } from '@/design/theme';
 import { radius, space } from '@/design/tokens';
 import { useReminderStore } from '@/stores/reminderStore';
@@ -101,6 +103,8 @@ export function SettingsScreen() {
   const setEnabled = useReminderStore((s) => s.setEnabled);
   const setDefaultTime = useReminderStore((s) => s.setDefaultTime);
   const setIncludeUnassigned = useReminderStore((s) => s.setIncludeUnassigned);
+  const setRoutineInsistence = useReminderStore((s) => s.setRoutineInsistence);
+  const setWatchHousemateRoutine = useReminderStore((s) => s.setWatchHousemateRoutine);
   const setIncludeOthers = useReminderStore((s) => s.setIncludeOthers);
   const setIncludeRoutines = useReminderStore((s) => s.setIncludeRoutines);
   const setBucketTime = useReminderStore((s) => s.setBucketTime);
@@ -257,7 +261,7 @@ export function SettingsScreen() {
           Its own section, and pointedly not under "on this phone".
           
           Every other view preference here is per device. This one is on your
-          profile, because Jake and Emily want opposite answers and an account
+          profile, because two people can want opposite answers and an account
           is what tells them apart — filing it under a heading that says "this
           phone" would be a lie about where it lives and who it follows.
         */}
@@ -413,9 +417,95 @@ export function SettingsScreen() {
                     </>
                   ) : null}
 
+                  {policy.includeRoutines ? (
+                    <>
+                      <SectionHeader title="Reminding you about your routine" />
+                      {/*
+                        A list with a description on every option, not a
+                        segmented control with one caption under it.
+
+                        Jake: *"Just make sure the setting options are clear and
+                        coherent; you have a habit of making cryptic settings
+                        labels."* The first version was four adjectives —
+                        Gentle, Insistent, Relentless — which is a coherent
+                        scale of feeling that says nothing about what any of
+                        them do, and a single caption under a segmented control
+                        makes the reader click through the options to find out.
+
+                        Both the names and the descriptions come from
+                        `core/notify/insistence.ts`, beside the behaviour they
+                        describe, so neither can drift from it.
+                      */}
+                      {INSISTENCE_LEVELS.map((level) => {
+                        const selected = policy.routineInsistence === level;
+                        return (
+                          <Pressable
+                            key={level}
+                            onPress={() => setRoutineInsistence(level)}
+                            accessibilityRole="radio"
+                            accessibilityState={{ selected }}
+                            accessibilityLabel={insistenceLabel(level)}
+                            accessibilityHint={describeInsistence(level)}
+                            style={{
+                              flexDirection: 'row',
+                              alignItems: 'flex-start',
+                              gap: space.md,
+                              // The whole row is the target, and it clears the
+                              // 44pt minimum on its own without a minHeight.
+                              paddingVertical: space.md,
+                              paddingHorizontal: space.md,
+                              borderRadius: radius.md,
+                              backgroundColor: selected ? colors.raised : colors.sunken,
+                            }}
+                          >
+                            <View style={{ flex: 1, gap: 2 }}>
+                              <Txt variant="body">{insistenceLabel(level)}</Txt>
+                              <Txt variant="small" tone="faint">
+                                {describeInsistence(level)}
+                              </Txt>
+                            </View>
+                            {selected ? (
+                              <MaterialCommunityIcons
+                                name="check"
+                                size={20}
+                                color={colors.text}
+                                accessibilityElementsHidden
+                              />
+                            ) : null}
+                          </Pressable>
+                        );
+                      })}
+                      {policy.routineInsistence !== 'off' ? (
+                        <Txt variant="small" tone="faint" style={{ paddingHorizontal: space.md }}>
+                          You do not need to switch items on one by one — these cover all of them.
+                          Ticking something off stops the rest of its reminders next time this phone
+                          opens the app.
+                        </Txt>
+                      ) : null}
+                    </>
+                  ) : null}
+
                   <Txt variant="small" tone="faint" style={{ paddingHorizontal: space.md }}>
                     {`Your phone holds about ${MAX_PENDING} reminders at a time. Past that, the soonest ones win.`}
                   </Txt>
+
+                  <SectionHeader title="Your housemate's routine" />
+                  {row(
+                    'Tell me what they have left to do',
+                    'Three hours after each part of their day, you get one alert saying how many items they have left — and nothing at all if they have finished. Makes a sound. Only works if they have switched on “Share my routine”.',
+                    <Switch
+                      value={policy.watchHousemateRoutine}
+                      onValueChange={setWatchHousemateRoutine}
+                      accessibilityLabel="Tell me what they have left to do"
+                    />,
+                  )}
+                  {policy.watchHousemateRoutine ? (
+                    <Txt variant="small" tone="faint" style={{ paddingHorizontal: space.md }}>
+                      The number is counted when the alert is scheduled. If they finish after that,
+                      this phone cancels the alert next time you open the app — so if your phone has
+                      been asleep, the number you see can be out of date.
+                    </Txt>
+                  ) : null}
 
                   {/*
                     "New chores" used to be a switch here. It wrote a
